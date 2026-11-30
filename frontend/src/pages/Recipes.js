@@ -15,6 +15,7 @@ import RecipeIconPicker from '../components/recipes/RecipeIconPicker';
 import TeachableRecipe from '../components/recipes/TeachableRecipe';
 import QuickRecipeTemplates from '../components/recipes/QuickRecipeTemplates';
 import ConfirmModal from '../limbo/modals/ConfirmModal';
+import SendToListModal from '../components/SendToListModal';
 import { ScrollStrip } from '../utils/autoPlacement';
 
 const SRC_FILTERS = [
@@ -133,12 +134,24 @@ const Recipes = () => {
     }
   };
 
-  const handleAddToShoppingList = async (recipeId) => {
-    if (busyIds.has(recipeId)) return;
-    markBusy(recipeId, true);
+  const [sendRecipe, setSendRecipe] = useState(null); // recipe awaiting a list pick
+
+  // Tap-to-send opens the list picker instead of dumping into a generic
+  // "Recipe Shopping List" — the user (or admin) chooses the target.
+  const handleAddToShoppingList = (recipeId) => {
+    const recipe = recipes.find(r => r.id === recipeId);
+    if (!recipe) return;
+    setSendRecipe(recipe);
+  };
+
+  const sendRecipeToList = async (list) => {
+    const recipe = sendRecipe;
+    setSendRecipe(null);
+    if (!recipe || busyIds.has(recipe.id)) return;
+    markBusy(recipe.id, true);
     try {
-      await recipesAPI.recipeToShoppingList(recipeId, {});
-      setNotice({ ok: true, text: 'Recipe added to shopping list!' });
+      await recipesAPI.recipeToShoppingList(recipe.id, { list_id: list.id });
+      setNotice({ ok: true, text: `Recipe added to "${list.name}"!` });
     } catch (error) {
       console.error('Failed to add to shopping list:', error);
       const timeout = error.code === 'ECONNABORTED';
@@ -146,7 +159,7 @@ const Recipes = () => {
         ? 'Server took too long — try again'
         : 'Could not add recipe — server unreachable, try again' });
     } finally {
-      markBusy(recipeId, false);
+      markBusy(recipe.id, false);
     }
   };
 
@@ -518,6 +531,16 @@ const Recipes = () => {
               onAddToList={handleAddToShoppingList}
               onDelete={handleDeleteRecipe}
               onChanged={fetchRecipes}
+            />
+
+            {/* Send-to-list picker — choose which shopping list gets the
+                recipe's missing ingredients (reusable popup scheme) */}
+            <SendToListModal
+              isOpen={!!sendRecipe}
+              onClose={() => setSendRecipe(null)}
+              title="Send to a list"
+              itemLabel={sendRecipe ? `${sendRecipe.name} — missing ingredients go to the picked list` : ''}
+              onPick={sendRecipeToList}
             />
 
             {/* Quick icon picker opened from the list view */}

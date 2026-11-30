@@ -904,3 +904,8 @@ release note. No Devin/Windsurf attribution in commits, ever.
 - Skipped-item recovery: Dashboard snapshots unchecked items into trip state; StagingArea shows an amber "Didn't buy" tray under the trip banner — tap + re-adds to the active list via shoppingAPI.
 - /suggestions/recently-removed now also returns items from recent completed lists (source:'list', was_checked) deduped against active lists — SmartSuggestions "Removed & trips" tray badges skipped items.
 - FilterPanel category dropdown: replaced stale 9-item hardcoded list with unified CATEGORIES (item_category values) so all ~30 categories actually filter Home Inventory.
+
+## Recipe send-to-list picker (latest)
+- Recipe "add to shopping list" no longer dumps ingredients into a fresh generic "Recipe Shopping List" — backend /recipes/:id/to-shopping-list already accepted list_id, the frontend just never sent one.
+- New reusable SendToListModal (components/SendToListModal.js): ModalShell-based picker matching the quick-picker scheme — search box, scrollbar-3d scrollable rows (icon + name + store/item-count sublabel), staggered spring-in rows, check ripple on pick, "New list & send" inline create row. Takes a generic options array {id,label,icon,sublabel,badge} so the same popup scheme can serve other send targets later (users, lists, containers).
+- Recipes.js: the cart buttons (list view + view sheet) open the picker; onPick posts {list_id} and the notice names the target list.
