@@ -11,6 +11,7 @@ import { Popup, Portal, Connector, ScrollStrip, useCornerStack, useCornerOffset,
 import BtcsFloatPanel from '../admin/BtcsFloatPanel';
 import BetaOnboarding, { betaOnboardingKey } from './BetaOnboarding';
 import { pinDisplayPos, usePinLayerTick, selectorFor, describeElement } from '../../utils/pinLayer';
+import { useViewerDock } from '../../hooks/useViewerDock';
 import {
   MapPin, Plus, X, Eye, EyeOff, MessageSquare, ChevronRight,
   Check, Clock, Trash2, Layers, ExternalLink,
@@ -43,6 +44,17 @@ const SEVERITIES = [
 ];
 const sevOf = (key) => SEVERITIES.find((s) => s.key === key)
   || SEVERITIES.find((s) => s.key === 'minor');
+
+// Viewer tab definitions — the admin can hide tester tabs globally
+// (beta_ui_settings) and hide their own admin tabs as a local preference.
+const TESTER_TABS = [
+  ['votes', 'Polls'], ['messages', 'Submissions'], ['pins', 'My Pins'],
+  ['chat', 'Chat'], ['train', 'Help MDL'], ['limits', 'Limits'],
+];
+const ADMIN_TABS = [
+  ['pins', 'Pins'], ['messages', 'Submissions'], ['polls', 'Polls'],
+  ['ideas', 'Ideas'], ['history', 'History'], ['chat', 'Chat'],
+];
 
 const STATUS_META = {
   open:        { label: 'Open',        cls: 'bg-slate-500/20 text-slate-200' },
@@ -356,6 +368,18 @@ const BetaPinLayer = () => {
   // Feature polls
   const [polls, setPolls] = useState([]);            // tester view
   const [pollsOpen, setPollsOpen] = useState(false); // tester popover
+  // Viewer panel docking — testers get edge-dock only (restricted), admins
+  // can also free-float. Persisted per-role in localStorage.
+  const testerDock = useViewerDock('betaViewerDock', { dockOnly: true });
+  const adminDock = useViewerDock('adminViewerDock');
+  // Tab visibility — admin-controlled. Tester tab list comes from the server
+  // (beta_ui_settings) so it applies to every tester; the admin's own hidden
+  // tabs are a local preference.
+  const [hiddenTesterTabs, setHiddenTesterTabs] = useState([]);
+  const [hiddenAdminTabs, setHiddenAdminTabs] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('adminViewerHiddenTabs')) || []; } catch { return []; }
+  });
+  const [tabSettingsOpen, setTabSettingsOpen] = useState(false);
   const [adminPolls, setAdminPolls] = useState([]);  // admin view + tallies
   const [pollNotes, setPollNotes] = useState([]);    // voter notes
   const [newPoll, setNewPoll] = useState({ title: '', description: '', options: [], color: '', icon: '' });
@@ -386,6 +410,43 @@ const BetaPinLayer = () => {
   // Tester panel — own feedback threads + compose
   const [testerTab, setTesterTab] = useState('votes');
   const [chatView, setChatView] = useState('room'); // 'room' | 'dm' — tester chat tab
+  const visibleTesterTabs = TESTER_TABS.filter(([k]) => !hiddenTesterTabs.includes(k));
+  const visibleAdminTabs = ADMIN_TABS.filter(([k]) => !hiddenAdminTabs.includes(k));
+  // Admin sets which tabs testers see — fetched once, applied to the strip.
+  useEffect(() => {
+    api.get('/beta/ui-settings')
+      .then(({ data }) => setHiddenTesterTabs(data?.hiddenTesterTabs || []))
+      .catch(() => {});
+  }, []);
+  // If the active tab got hidden, fall back to the first visible one.
+  useEffect(() => {
+    if (visibleTesterTabs.length && !visibleTesterTabs.some(([k]) => k === testerTab)) {
+      setTesterTab(visibleTesterTabs[0][0]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hiddenTesterTabs]);
+  useEffect(() => {
+    if (visibleAdminTabs.length && !visibleAdminTabs.some(([k]) => k === tab)) {
+      setTab(visibleAdminTabs[0][0]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hiddenAdminTabs]);
+  const toggleTesterTabVisibility = useCallback(async (key) => {
+    setHiddenTesterTabs((cur) => {
+      const next = cur.includes(key) ? cur.filter((t) => t !== key) : [...cur, key];
+      if (next.length >= TESTER_TABS.length) return cur; // keep ≥1 visible
+      api.put('/beta/admin/ui-settings', { hiddenTesterTabs: next }).catch(() => {});
+      return next;
+    });
+  }, []);
+  const toggleAdminTabVisibility = useCallback((key) => {
+    setHiddenAdminTabs((cur) => {
+      const next = cur.includes(key) ? cur.filter((t) => t !== key) : [...cur, key];
+      if (next.length >= ADMIN_TABS.length) return cur;
+      try { localStorage.setItem('adminViewerHiddenTabs', JSON.stringify(next)); } catch { /* private mode */ }
+      return next;
+    });
+  }, []);
   const [guideOpen, setGuideOpen] = useState(false); // beta tester tour
   const [limits, setLimits] = useState(null); // /api/beta/my-limits
   const [abPair, setAbPair] = useState(null); // {a_id,a_term,b_id,b_term,kind} | 'empty'
@@ -2378,15 +2439,25 @@ const BetaPinLayer = () => {
 
       {/* Tester beta viewer — polls, submissions, own pins & the chatroom */}
       {pollsOpen && !isAdmin && (
-        <div data-beta-tour="viewer-panel" className="fixed top-0 right-0 bottom-0 z-[70] w-96 max-w-full bg-slate-900 border-l border-slate-700 shadow-2xl flex flex-col">
+        <div data-beta-tour="viewer-panel" data-dock-panel className={`${testerDock.panelClass} bg-slate-900 border-slate-700 shadow-2xl flex flex-col`} style={testerDock.panelStyle}>
+          {/* slim grab bar — drag to re-dock; double-click resets */}
+          <div
+            className={`shrink-0 h-2.5 flex items-center justify-center touch-none select-none ${testerDock.dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+            onPointerDown={testerDock.onPointerDown}
+            onDoubleClick={testerDock.reset}
+            title="Drag to move — snaps to a screen edge · double-click to reset"
+          >
+            <span className="w-10 h-0.5 rounded-full bg-slate-600" />
+          </div>
           <div className="flex items-center gap-2 px-4 py-3 border-b border-slate-800">
+            <Move className="w-3.5 h-3.5 text-slate-500 shrink-0" />
             <span className="text-[11px] font-bold uppercase tracking-wider text-blue-400 shrink-0">Beta Viewer</span>
             <ScrollStrip
               className="flex-1 min-w-0"
               innerClassName="gap-1 pr-1"
-              activeIndex={['votes', 'messages', 'pins', 'chat', 'train', 'limits'].findIndex((t) => t === testerTab)}
+              activeIndex={visibleTesterTabs.findIndex(([t]) => t === testerTab)}
             >
-              {[['votes', 'Polls'], ['messages', 'Submissions'], ['pins', 'My Pins'], ['chat', 'Chat'], ['train', 'Help MDL'], ['limits', 'Limits']].map(([t, label]) => (
+              {visibleTesterTabs.map(([t, label]) => (
                 <button
                   key={t}
                   data-beta-tour={`tab-${t}`}
@@ -3070,15 +3141,25 @@ const BetaPinLayer = () => {
 
       {/* Admin beta viewer panel */}
       {isAdmin && panelOpen && (
-        <div data-beta-tour="admin-panel" className="fixed top-0 right-0 bottom-0 z-[70] w-96 max-w-full bg-slate-900 border-l border-slate-700 shadow-2xl flex flex-col">
-          <div className="flex items-center gap-2 px-4 py-3 border-b border-slate-800">
+        <div data-beta-tour="admin-panel" data-dock-panel className={`${adminDock.panelClass} bg-slate-900 border-slate-700 shadow-2xl flex flex-col`} style={adminDock.panelStyle}>
+          {/* slim grab bar — drag to move/dock anywhere; double-click resets */}
+          <div
+            className={`shrink-0 h-2.5 flex items-center justify-center touch-none select-none ${adminDock.dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+            onPointerDown={adminDock.onPointerDown}
+            onDoubleClick={adminDock.reset}
+            title="Drag to move — snaps to an edge or floats anywhere · double-click to reset"
+          >
+            <span className="w-10 h-0.5 rounded-full bg-slate-600" />
+          </div>
+          <div className="relative flex items-center gap-2 px-4 py-3 border-b border-slate-800">
+            <Move className="w-3.5 h-3.5 text-slate-500 shrink-0" />
             <span className="text-[11px] font-bold uppercase tracking-wider text-blue-400 shrink-0">Admin Viewer</span>
             <ScrollStrip
               className="flex-1 min-w-0"
               innerClassName="gap-1 pr-1"
-              activeIndex={['pins', 'messages', 'polls', 'ideas', 'history', 'chat'].indexOf(tab)}
+              activeIndex={visibleAdminTabs.findIndex(([t]) => t === tab)}
             >
-              {[['pins', 'Pins'], ['messages', 'Submissions'], ['polls', 'Polls'], ['ideas', 'Ideas'], ['history', 'History'], ['chat', 'Chat']].map(([t, label]) => (
+              {visibleAdminTabs.map(([t, label]) => (
                 <button
                   key={t}
                   data-beta-tour={`admin-tab-${t}`}
@@ -3089,10 +3170,60 @@ const BetaPinLayer = () => {
                 </button>
               ))}
             </ScrollStrip>
+            <button
+              type="button"
+              onClick={() => setTabSettingsOpen((o) => !o)}
+              className={`shrink-0 ${tabSettingsOpen ? 'text-blue-400' : 'text-slate-500 hover:text-slate-300'}`}
+              title="Viewer layout — show/hide tabs"
+            >
+              <SlidersHorizontal className="w-5 h-5" />
+            </button>
             <button type="button" onClick={() => setGuideOpen(true)} className="text-slate-500 hover:text-slate-300 shrink-0" title="Beta guide — replay the features tour">
               <HelpCircle className="w-5 h-5" />
             </button>
             <button onClick={() => setPanelOpen(false)} className="text-slate-500 hover:text-slate-300 shrink-0"><X className="w-5 h-5" /></button>
+            {tabSettingsOpen && (
+              <div data-no-drag className="absolute right-2 top-full mt-1 z-50 w-64 bg-slate-800 border border-slate-700 rounded-xl shadow-2xl p-3 cursor-default">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">Tester viewer tabs</div>
+                {TESTER_TABS.map(([k, label]) => {
+                  const visible = !hiddenTesterTabs.includes(k);
+                  const lastVisible = visible && visibleTesterTabs.length === 1;
+                  return (
+                    <label key={k} className={`flex items-center gap-2 px-1.5 py-1 rounded-lg text-xs ${lastVisible ? 'text-slate-500 cursor-not-allowed' : 'text-slate-200 hover:bg-slate-700/60 cursor-pointer'}`}>
+                      <input
+                        type="checkbox"
+                        checked={visible}
+                        disabled={lastVisible}
+                        onChange={() => toggleTesterTabVisibility(k)}
+                        className="accent-blue-500"
+                      />
+                      {label}
+                    </label>
+                  );
+                })}
+                <div className="border-t border-slate-700 my-2" />
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">My admin tabs</div>
+                {ADMIN_TABS.map(([k, label]) => {
+                  const visible = !hiddenAdminTabs.includes(k);
+                  const lastVisible = visible && visibleAdminTabs.length === 1;
+                  return (
+                    <label key={k} className={`flex items-center gap-2 px-1.5 py-1 rounded-lg text-xs ${lastVisible ? 'text-slate-500 cursor-not-allowed' : 'text-slate-200 hover:bg-slate-700/60 cursor-pointer'}`}>
+                      <input
+                        type="checkbox"
+                        checked={visible}
+                        disabled={lastVisible}
+                        onChange={() => toggleAdminTabVisibility(k)}
+                        className="accent-blue-500"
+                      />
+                      {label}
+                    </label>
+                  );
+                })}
+                <div className="text-[10px] text-slate-500 mt-2 leading-snug">
+                  Tester tab changes apply to every beta tester. Drag the header to move this panel — double-click it to reset.
+                </div>
+              </div>
+            )}
           </div>
 
           {tab === 'pins' && (

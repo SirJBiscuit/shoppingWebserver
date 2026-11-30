@@ -917,3 +917,4 @@ release note. No Devin/Windsurf attribution in commits, ever.
 - GET/PUT /beta/admin/dm-settings endpoints; PATCH /admin/testers/:id accepts canDm; testers list returns can_dm.
 - BetaTesterManagementCFS: "DM rules" button in the filter row (shows OFF / N/day state) expands toggle + daily-cap input; tester detail Communicate group gains an Allow DMs/DMs blocked control.
 - BetaChat tester-side: composer disables with reason (global off / per-tester off / daily cap hit), shows "N left" countdown chip, send errors surface inline instead of console-only, status refreshes on 403/429.
+- Viewer repositioning + tab controls: drag-to-dock viewer panels (admin free-floats, testers edge-snap), admin tab show/hide for testers (server) + self (local) — migration 127

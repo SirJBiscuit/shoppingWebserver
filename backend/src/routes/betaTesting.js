@@ -584,6 +584,44 @@ router.put('/admin/dm-settings', authenticateToken, isAdmin, async (req, res) =>
   }
 });
 
+// ============================================================================
+// VIEWER UI SETTINGS — which tabs appear in the beta tester viewer
+// ============================================================================
+
+const TESTER_VIEWER_TABS = ['votes', 'messages', 'pins', 'chat', 'train', 'limits'];
+
+// Any logged-in user can read — testers filter their viewer tabs by it.
+router.get('/ui-settings', authenticateToken, async (req, res) => {
+  try {
+    const { rows } = await db.query('SELECT hidden_tester_tabs FROM beta_ui_settings WHERE id = TRUE');
+    res.json({ hiddenTesterTabs: rows[0]?.hidden_tester_tabs || [] });
+  } catch (error) {
+    console.error('Error reading beta ui settings:', error);
+    res.status(500).json({ error: 'Failed to read ui settings' });
+  }
+});
+
+// Admin: replace the hidden-tester-tabs list. Body: {hiddenTesterTabs: [...]}
+router.put('/admin/ui-settings', authenticateToken, isAdmin, async (req, res) => {
+  try {
+    const list = Array.isArray(req.body?.hiddenTesterTabs) ? req.body.hiddenTesterTabs : null;
+    if (!list) return res.status(400).json({ error: 'hiddenTesterTabs array required' });
+    const clean = [...new Set(list.filter((t) => TESTER_VIEWER_TABS.includes(t)))];
+    if (clean.length >= TESTER_VIEWER_TABS.length) {
+      return res.status(400).json({ error: 'At least one tab must stay visible' });
+    }
+    const { rows } = await db.query(
+      `UPDATE beta_ui_settings SET hidden_tester_tabs = $1, updated_at = NOW()
+       WHERE id = TRUE RETURNING hidden_tester_tabs`,
+      [clean]
+    );
+    res.json({ hiddenTesterTabs: rows[0].hidden_tester_tabs });
+  } catch (error) {
+    console.error('Error updating beta ui settings:', error);
+    res.status(500).json({ error: 'Failed to update ui settings' });
+  }
+});
+
 // Extend a tester's beta access by N days (admin only). :id = user id.
 router.post('/admin/testers/:id/extend', authenticateToken, isAdmin, async (req, res) => {
   try {
