@@ -81,7 +81,7 @@ const ClockCard = ({ name, c, align, chip }) => {
  * schedule come from the standard widget settings gear (widgetSchema).
  */
 const WorldTimeWidget = () => {
-  const { values } = useWidgetSettings('world-time');
+  const { values, setSetting } = useWidgetSettings('world-time');
   const { friendName = 'Friend', myName = 'You', myZone = 'America/New_York', friendZone = 'Europe/Vienna', format = '12h' } = values;
   const is24h = format === '24h';
   const wake = Math.min(23, Math.max(0, values.wakeHour ?? 7));
@@ -163,13 +163,21 @@ const WorldTimeWidget = () => {
       <div className="flex items-center gap-2 mb-3">
         <Globe2 className="w-4 h-4 text-primary-500" />
         <h3 className="text-sm font-bold text-gray-900 dark:text-white">World Time</h3>
-        <span className="ml-auto text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-primary-500/10 text-primary-500">{diffTxt}</span>
+        <button
+          type="button"
+          onClick={() => setSetting('format', is24h ? '12h' : '24h')}
+          title={`Switch to ${is24h ? '12' : '24'}-hour time`}
+          className="ml-auto text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400 hover:bg-primary-100 dark:hover:bg-primary-900/40 hover:text-primary-600 dark:hover:text-primary-300 transition-colors"
+        >
+          {is24h ? '24h' : '12h'}
+        </button>
+        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-primary-500/10 text-primary-500">{diffTxt}</span>
       </div>
 
       <div className="flex flex-col sm:flex-row gap-2">
         <ClockCard
           name={myName} c={my} align="text-left"
-          chip={<WidgetSettingsButton widgetId="world-time" fields={['myName', 'myZone', 'myWorkStart', 'myWorkEnd']} />}
+          chip={<WidgetSettingsButton widgetId="world-time" fields={['myName', 'myZone', 'myWorkStart', 'myWorkEnd', 'format']} />}
         />
         <ClockCard
           name={friendName} c={their} align="text-right"
