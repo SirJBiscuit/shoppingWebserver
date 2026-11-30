@@ -28,8 +28,10 @@ import { EyeOff, Eye, GripVertical, ChevronUp, ChevronDown, ChevronLeft, Chevron
  *                  and a 3D padlock chip stays visible (persists via the
  *                  caller — useWidgetOrder's _locks map).
  *   onToggleLock — () => void; renders the lock toggle chip.
+ *   extraControls — optional node rendered in the right-edge affordance
+ *                  column below the lock chip (e.g. WidgetSettingsButton).
  */
-const HidableWidget = ({ id, label, hidden, onHide, onUnhide, className = '', dragHandleProps = null, onMove = null, moves = null, locked = false, onToggleLock = null, children }) => (
+const HidableWidget = ({ id, label, hidden, onHide, onUnhide, className = '', dragHandleProps = null, onMove = null, moves = null, locked = false, onToggleLock = null, extraControls = null, children }) => (
   <div className={`relative group/hw ${className}`} data-hidable-widget={id}>
     <AnimatePresence mode="wait" initial={false}>
       {hidden ? (
@@ -110,6 +112,13 @@ const HidableWidget = ({ id, label, hidden, onHide, onUnhide, className = '', dr
                 {locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
               </motion.span>
             </motion.button>
+          )}
+          {/* extra standard chrome (widget settings gear, etc.) — same
+              right-edge reveal, stacked under the lock chip */}
+          {extraControls && (
+            <div className="absolute -right-2.5 top-[46px] z-20 opacity-0 max-md:opacity-60 group-hover/hw:opacity-100 focus-within:opacity-100 transition-opacity [&>div>button]:w-5 [&>div>button]:h-5 [&>div>button]:rounded-full [&>div>button]:bg-white [&>div>button]:dark:bg-gray-800 [&>div>button]:border [&>div>button]:border-gray-200 [&>div>button]:dark:border-gray-600 [&>div>button]:shadow-sm [&>div>button]:flex [&>div>button]:items-center [&>div>button]:justify-center">
+              {extraControls}
+            </div>
           )}
           {/* quick-move arrows — same reveal as the other corner
               affordances; a click-to-move alternative to dragging */}

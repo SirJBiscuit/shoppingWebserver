@@ -1,0 +1,104 @@
+import { useEffect, useRef, useState } from 'react';
+import { Settings2, RotateCcw } from 'lucide-react';
+import useWidgetSettings from '../../widgets/useWidgetSettings';
+
+/**
+ * WidgetSettingsButton — the standard per-widget settings gear.
+ *
+ * Rendered next to the hide button in the shared widget chrome whenever a
+ * widget declares a `settings` schema in widgetSchema. The popover renders
+ * the schema generically (text / number / select / toggle) and persists
+ * through useWidgetSettings — the widget itself never touches prefs code.
+ */
+const WidgetSettingsButton = ({ widgetId }) => {
+  const [open, setOpen] = useState(false);
+  const { values, setSetting, reset, schema } = useWidgetSettings(widgetId);
+  const wrapRef = useRef(null);
+
+  // click-outside + ESC close
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDown = (e) => { if (!wrapRef.current?.contains(e.target)) setOpen(false); };
+    const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  if (!schema.length) return null;
+
+  const field = (s) => {
+    const common = 'w-full px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 focus:border-primary-500 focus:outline-none';
+    if (s.type === 'select') {
+      return (
+        <select value={values[s.key] ?? s.default} onChange={(e) => setSetting(s.key, e.target.value)} className={common}>
+          {(s.options || []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+      );
+    }
+    if (s.type === 'number') {
+      return (
+        <input
+          type="number" min={s.min} max={s.max}
+          value={values[s.key] ?? s.default}
+          onChange={(e) => setSetting(s.key, Math.max(s.min ?? 0, Math.min(s.max ?? 99, parseInt(e.target.value, 10) || 0)))}
+          className={common}
+        />
+      );
+    }
+    if (s.type === 'toggle') {
+      return (
+        <input
+          type="checkbox" checked={values[s.key] ?? s.default}
+          onChange={(e) => setSetting(s.key, e.target.checked)}
+          className="accent-primary-600"
+        />
+      );
+    }
+    return (
+      <input
+        type="text" value={values[s.key] ?? s.default}
+        onChange={(e) => setSetting(s.key, e.target.value)}
+        className={common}
+      />
+    );
+  };
+
+  return (
+    <div ref={wrapRef} className="relative" data-no-drag>
+      <button
+        type="button"
+        onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }}
+        title="Widget settings"
+        className={`p-1 rounded-md transition-colors ${open ? 'text-primary-500 bg-primary-50 dark:bg-primary-900/30' : 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'}`}
+      >
+        <Settings2 className="w-3.5 h-3.5" />
+      </button>
+      {open && (
+        <div className="absolute right-0 top-7 z-[80] w-56 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-2xl p-3">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-2">Widget settings</div>
+          <div className="space-y-2">
+            {schema.map((s) => (
+              <label key={s.key} className="block">
+                <span className="block text-[11px] text-gray-500 dark:text-gray-400 mb-0.5">{s.label}</span>
+                {field(s)}
+              </label>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={reset}
+            className="mt-3 w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+          >
+            <RotateCcw className="w-3 h-3" /> Reset to defaults
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default WidgetSettingsButton;

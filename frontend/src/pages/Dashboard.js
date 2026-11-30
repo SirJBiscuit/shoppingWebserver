@@ -86,6 +86,9 @@ import HidableWidget from '../components/HidableWidget';
 import AdminStatsStrip from '../components/admin/AdminStatsStrip';
 import useHiddenWidgets from '../hooks/useHiddenWidgets';
 import useWidgetOrder from '../hooks/useWidgetOrder';
+import { zoneDefaults, widgetLabels, widgetById } from '../widgets/widgetSchema';
+import WidgetSettingsButton from '../components/widgets/WidgetSettingsButton';
+import WorldTimeWidget from '../components/widgets/WorldTimeWidget';
 import StrictModeDroppable from '../components/StrictModeDroppable';
 import WidgetChip from '../components/WidgetChip';
 import useScrollSound from '../hooks/useScrollSound';
@@ -99,26 +102,12 @@ import { Portal } from '../utils/autoPlacement';
 // Widget zones — the dashboard grid's two columns are independent
 // droppables, so any widget can live in either. Default placements;
 // useWidgetOrder merges the saved arrangement with these lists.
-const DEFAULT_MAIN_WIDGETS = [
-  'admin-live-stats', 'add-items', 'list-recipes', 'looking-for-next',
-  'smart-suggestions', 'item-search', 'item-list', 'list-actions',
-];
-const DEFAULT_SIDEBAR_WIDGETS = ['animated-cart', 'budget-tracker', 'leveling', 'pantry-quick-view'];
-
-const WIDGET_LABELS = {
-  'admin-live-stats': 'Live Stats',
-  'add-items': 'Add Items',
-  'list-recipes': 'List Recipes',
-  'looking-for-next': 'Looking for Next',
-  'smart-suggestions': 'Smart Suggestions',
-  'item-search': 'Item Search',
-  'item-list': 'Shopping List',
-  'list-actions': 'Trip Actions',
-  'animated-cart': 'Shopping Cart',
-  'budget-tracker': 'Budget Tracker',
-  'leveling': 'Leveling',
-  'pantry-quick-view': 'Home Inventory',
-};
+// Zones + labels derive from the widget registry — widgets/widgetSchema.js
+// is the single place a widget registers (id, label, zone, adminOnly,
+// settings schema). Adding a widget = one registry entry + a render case.
+const DEFAULT_MAIN_WIDGETS = zoneDefaults('main');
+const DEFAULT_SIDEBAR_WIDGETS = zoneDefaults('sidebar');
+const WIDGET_LABELS = widgetLabels();
 
 // DraggableWidget — one RBD <Draggable> per widget. The drag is
 // handle-only via the grip in HidableWidget's top-left corner, so
@@ -149,6 +138,7 @@ const DraggableWidget = ({ id, index, label, hidden, onHide, onUnhide, onMove, m
         moves={moves}
         locked={locked}
         onToggleLock={onToggleLock}
+        extraControls={widgetById(id)?.settings?.length ? <WidgetSettingsButton widgetId={id} /> : null}
       >
         {children}
       </HidableWidget>
@@ -1840,6 +1830,7 @@ const Dashboard = () => {
   const isWidgetAvailable = (wid) => {
     switch (wid) {
       case 'admin-live-stats': return !!user?.isAdmin;
+      case 'world-time': return !!user?.isAdmin;
       case 'list-recipes': return !!activeList;
       case 'looking-for-next': return items.length > 0 && !!getNextItem();
       case 'item-search':
@@ -1912,6 +1903,8 @@ const Dashboard = () => {
     switch (wid) {
       case 'admin-live-stats':
         return <AdminStatsStrip />;
+      case 'world-time':
+        return <WorldTimeWidget />;
       case 'add-items':
         return (
               <div className="mb-6 p-6 rounded-xl bg-gradient-to-br from-primary-50 to-blue-50 dark:from-primary-900/20 dark:to-blue-900/20 border-2 border-primary-300 dark:border-primary-600 shadow-lg">
