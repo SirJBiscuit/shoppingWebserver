@@ -581,15 +581,33 @@ router.post('/:id/to-shopping-list', authenticateToken, async (req, res) => {
     
     const pantryMap = new Map(pantryResult.rows.map(r => [r.item_name, r.quantity]));
     
-    // Create shopping list if not provided
+    // Create shopping list if not provided — reuse the user's existing
+    // active "Recipe Shopping List" instead of stacking duplicates.
     let shoppingListId = list_id;
     if (!shoppingListId) {
-      const listResult = await db.query(`
-        INSERT INTO shopping_lists (user_id, name) VALUES ($1, $2) RETURNING id
-      `, [req.user.id, 'Recipe Shopping List']);
-      shoppingListId = listResult.rows[0].id;
+      const existing = await db.query(`
+        SELECT id FROM shopping_lists
+        WHERE user_id = $1 AND name = 'Recipe Shopping List' AND status = 'active'
+        ORDER BY created_at DESC LIMIT 1
+      `, [req.user.id]);
+      if (existing.rows.length) {
+        shoppingListId = existing.rows[0].id;
+      } else {
+        const listResult = await db.query(`
+          INSERT INTO shopping_lists (user_id, name) VALUES ($1, $2) RETURNING id
+        `, [req.user.id, 'Recipe Shopping List']);
+        shoppingListId = listResult.rows[0].id;
+      }
+    } else {
+      // A provided list must belong to this user — otherwise ingredients
+      // would write into someone else's list.
+      const own = await db.query(
+        'SELECT 1 FROM shopping_lists WHERE id = $1 AND user_id = $2',
+        [shoppingListId, req.user.id]
+      );
+      if (!own.rows.length) return res.status(404).json({ error: 'Shopping list not found' });
     }
-    
+
     // Track this recipe in the shopping list
     await db.query(`
       INSERT INTO shopping_list_recipes (shopping_list_id, recipe_id)
@@ -597,13 +615,25 @@ router.post('/:id/to-shopping-list', authenticateToken, async (req, res) => {
       ON CONFLICT (shopping_list_id, recipe_id) DO NOTHING
     `, [shoppingListId, req.params.id]);
     
+    // Items already on the target list — sending the same recipe twice (or a
+    // recipe sharing ingredients) must not stack duplicate rows.
+    const existingItems = await db.query(`
+      SELECT LOWER(item_name) AS name FROM shopping_list_items WHERE shopping_list_id = $1
+    `, [shoppingListId]);
+    const onList = new Set(existingItems.rows.map(r => r.name));
+
     // Add missing ingredients to shopping list with recipe tracking
     const addedItems = [];
+    const skippedExisting = [];
     for (const ing of ingredientsResult.rows) {
       // Legacy rows can carry NULL item_name — skip instead of 500ing.
       if (!ing.item_name) continue;
       const inPantry = pantryMap.has(ing.item_name.toLowerCase());
-      
+      if (onList.has(ing.item_name.toLowerCase())) {
+        skippedExisting.push(ing.item_name);
+        continue;
+      }
+
       if (!inPantry && !ing.is_optional) {
         // Store original recipe amounts for reference
         await db.query(`
@@ -632,6 +662,7 @@ router.post('/:id/to-shopping-list', authenticateToken, async (req, res) => {
       shopping_list_id: shoppingListId,
       recipe_id: req.params.id,
       added_items: addedItems,
+      skipped_existing: skippedExisting,
       message: `Added ${addedItems.length} items to shopping list`
     });
   } catch (error) {

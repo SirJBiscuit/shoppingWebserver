@@ -150,14 +150,18 @@ const Recipes = () => {
     if (!recipe || busyIds.has(recipe.id)) return;
     markBusy(recipe.id, true);
     try {
-      await recipesAPI.recipeToShoppingList(recipe.id, { list_id: list.id });
-      setNotice({ ok: true, text: `Recipe added to "${list.name}"!` });
+      const { data } = await recipesAPI.recipeToShoppingList(recipe.id, { list_id: list.id });
+      const added = data?.added_items?.length ?? 0;
+      const skipped = data?.skipped_existing?.length ?? 0;
+      setNotice({ ok: true, text: skipped
+        ? `Added ${added} items to "${list.name}" — ${skipped} already on it`
+        : `Added ${added} items to "${list.name}"!` });
     } catch (error) {
       console.error('Failed to add to shopping list:', error);
       const timeout = error.code === 'ECONNABORTED';
       setNotice({ ok: false, text: timeout
         ? 'Server took too long — try again'
-        : 'Could not add recipe — server unreachable, try again' });
+        : (error.response?.data?.error || 'Could not add recipe — try again') });
     } finally {
       markBusy(recipe.id, false);
     }
@@ -540,6 +544,8 @@ const Recipes = () => {
               onClose={() => setSendRecipe(null)}
               title="Send to a list"
               itemLabel={sendRecipe ? `${sendRecipe.name} — missing ingredients go to the picked list` : ''}
+              defaultNewName={sendRecipe?.name || ''}
+              newListHint="Generates a fresh shopping list just for this recipe's missing ingredients."
               onPick={sendRecipeToList}
             />
 

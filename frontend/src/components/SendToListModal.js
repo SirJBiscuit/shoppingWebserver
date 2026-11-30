@@ -22,6 +22,8 @@ import * as shoppingAPI from '../api/shopping';
  *  onPick(option)     called with the chosen target (option.id null = new list)
  *  onCreate(name)     optional custom create handler; default creates a
  *                     shopping list and picks it
+ *  defaultNewName     prefill for the "New list" mode (e.g. the recipe name)
+ *  newListHint        helper line under the new-list input
  *  emptyText          override the no-lists message
  */
 const SendToListModal = ({
@@ -32,21 +34,23 @@ const SendToListModal = ({
   options = null,
   onPick,
   onCreate = null,
+  defaultNewName = '',
+  newListHint,
   emptyText = 'No lists yet — create one below',
 }) => {
+  const [mode, setMode] = useState('existing'); // 'existing' | 'new'
   const [query, setQuery] = useState('');
   const [lists, setLists] = useState(null);
   const [pickedId, setPickedId] = useState(null);
-  const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
+    setMode('existing');
     setQuery('');
     setPickedId(null);
-    setCreating(false);
-    setNewName('');
+    setNewName(defaultNewName);
     if (options) { setLists(options); return; }
     let cancelled = false;
     shoppingAPI.getLists()
@@ -66,7 +70,7 @@ const SendToListModal = ({
       })
       .catch(() => { if (!cancelled) setLists([]); });
     return () => { cancelled = true; };
-  }, [isOpen, options]);
+  }, [isOpen, options, defaultNewName]);
 
   const q = query.trim().toLowerCase();
   const rows = lists || [];
@@ -103,6 +107,49 @@ const SendToListModal = ({
         <p className="text-xs text-gray-500 dark:text-gray-400 -mt-1 mb-2 px-0.5">{itemLabel}</p>
       )}
 
+      {/* Existing list vs a freshly generated one — the explicit choice */}
+      <div className="flex gap-1 p-0.5 mb-2 rounded-lg bg-gray-100 dark:bg-gray-700/60">
+        {[['existing', 'Pick a list'], ['new', 'New list']].map(([m, label]) => (
+          <button
+            key={m}
+            type="button"
+            onClick={() => setMode(m)}
+            className={`flex-1 py-1.5 rounded-md text-xs font-semibold transition-colors ${
+              mode === m
+                ? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-sm'
+                : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {mode === 'new' ? (
+        <div className="py-1">
+          <input
+            autoFocus
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && handleCreate()}
+            placeholder="New list name"
+            className="w-full px-3 py-2 text-sm rounded-lg border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 text-gray-900 dark:text-white focus:border-primary-500 focus:outline-none"
+          />
+          {newListHint && (
+            <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1.5 px-0.5">{newListHint}</p>
+          )}
+          <button
+            type="button"
+            onClick={handleCreate}
+            disabled={!newName.trim() || saving}
+            className="w-full mt-2.5 flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-sm font-semibold bg-primary-600 text-white hover:bg-primary-700 disabled:opacity-50 transition-colors"
+          >
+            <ListPlus className="w-4 h-4" />
+            {saving ? 'Creating…' : 'Create list & send'}
+          </button>
+        </div>
+      ) : (
+        <>
       {/* Search — same pattern as the other quick pickers */}
       <div className="relative mb-2">
         <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
@@ -160,37 +207,8 @@ const SendToListModal = ({
         )}
       </div>
 
-      {/* New list — creates then sends in one step */}
-      <div className="mt-2 border-t border-gray-100 dark:border-gray-700 pt-2">
-        {creating ? (
-          <div className="flex items-center gap-1.5">
-            <input
-              autoFocus
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleCreate()}
-              placeholder="New list name"
-              className="flex-1 px-2.5 py-1.5 text-sm rounded-lg border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 text-gray-900 dark:text-white focus:border-primary-500 focus:outline-none"
-            />
-            <button
-              type="button"
-              onClick={handleCreate}
-              disabled={!newName.trim() || saving}
-              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-primary-600 text-white disabled:opacity-50"
-            >
-              {saving ? '…' : 'Send'}
-            </button>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setCreating(true)}
-            className="w-full flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold text-primary-600 dark:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/30 transition-colors"
-          >
-            <ListPlus className="w-3.5 h-3.5" /> New list &amp; send
-          </button>
-        )}
-      </div>
+        </>
+      )}
     </ModalShell>
   );
 };
