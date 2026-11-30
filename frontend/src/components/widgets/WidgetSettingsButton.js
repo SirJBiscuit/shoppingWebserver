@@ -10,9 +10,10 @@ import useWidgetSettings from '../../widgets/useWidgetSettings';
  * the schema generically (text / number / select / toggle) and persists
  * through useWidgetSettings — the widget itself never touches prefs code.
  */
-const WidgetSettingsButton = ({ widgetId }) => {
+const WidgetSettingsButton = ({ widgetId, fields = null, buttonClass = '' }) => {
   const [open, setOpen] = useState(false);
   const { values, setSetting, reset, schema } = useWidgetSettings(widgetId);
+  const shown = fields ? schema.filter((s) => fields.includes(s.key)) : schema;
   const wrapRef = useRef(null);
 
   // click-outside + ESC close
@@ -28,7 +29,7 @@ const WidgetSettingsButton = ({ widgetId }) => {
     };
   }, [open]);
 
-  if (!schema.length) return null;
+  if (!shown.length) return null;
 
   const field = (s) => {
     const common = 'w-full px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 focus:border-primary-500 focus:outline-none';
@@ -73,7 +74,7 @@ const WidgetSettingsButton = ({ widgetId }) => {
         type="button"
         onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }}
         title="Widget settings"
-        className={`p-1 rounded-md transition-colors ${open ? 'text-primary-500 bg-primary-50 dark:bg-primary-900/30' : 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'}`}
+        className={`p-1 rounded-md transition-colors ${open ? 'text-primary-500 bg-primary-50 dark:bg-primary-900/30' : 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'} ${buttonClass}`}
       >
         <Settings2 className="w-3.5 h-3.5" />
       </button>
@@ -81,7 +82,7 @@ const WidgetSettingsButton = ({ widgetId }) => {
         <div className="absolute right-0 top-7 z-[80] w-56 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-2xl p-3">
           <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-2">Widget settings</div>
           <div className="space-y-2">
-            {schema.map((s) => (
+            {shown.map((s) => (
               <label key={s.key} className="block">
                 <span className="block text-[11px] text-gray-500 dark:text-gray-400 mb-0.5">{s.label}</span>
                 {field(s)}

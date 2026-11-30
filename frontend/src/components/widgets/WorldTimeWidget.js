@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Globe2, Moon, Sun, Sunrise, Sunset, AlarmClock, AlarmClockOff } from 'lucide-react';
 import useWidgetSettings from '../../widgets/useWidgetSettings';
+import WidgetSettingsButton from './WidgetSettingsButton';
 
 // Phase of day → icon + card tint. 4 phases read at a glance.
 const phaseOf = (h) =>
@@ -18,33 +19,42 @@ const minsOfDay = (zone, date) => {
   const ps = parts(zone, date, { hour: 'numeric', minute: 'numeric', hourCycle: 'h23' });
   return ((parseInt(part(ps, 'hour'), 10) || 0) % 24) * 60 + (parseInt(part(ps, 'minute'), 10) || 0);
 };
-const clock = (zone, date) => {
-  const ps = parts(zone, date, { hour: 'numeric', minute: '2-digit', second: '2-digit', weekday: 'short', month: 'short', day: 'numeric' });
-  return { time: `${part(ps, 'hour')}:${part(ps, 'minute')}`, sec: part(ps, 'second'), day: `${part(ps, 'weekday')} ${part(ps, 'month')} ${part(ps, 'day')}` };
+const clock = (zone, date, is24h) => {
+  const ps = parts(zone, date, { hour: 'numeric', minute: '2-digit', second: '2-digit', weekday: 'short', month: 'short', day: 'numeric', hour12: !is24h });
+  return {
+    time: `${part(ps, 'hour')}:${part(ps, 'minute')}`,
+    sec: part(ps, 'second'),
+    meridiem: is24h ? '' : (part(ps, 'dayPeriod') || ''),
+    day: `${part(ps, 'weekday')} ${part(ps, 'month')} ${part(ps, 'day')}`,
+  };
 };
 const tzShort = (zone, date) =>
   new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'short' })
     .formatToParts(date).find((p) => p.type === 'timeZoneName')?.value || zone;
-const hhmm = (mins) => {
+const hhmm = (mins, is24h) => {
   const m = ((mins % 1440) + 1440) % 1440;
-  const h = Math.floor(m / 60), mm = m % 60;
-  const ap = h >= 12 ? 'PM' : 'AM';
-  return `${h % 12 || 12}:${String(mm).padStart(2, '0')} ${ap}`;
+  const h = Math.floor(m / 60), mm = String(m % 60).padStart(2, '0');
+  if (is24h) return `${String(h).padStart(2, '0')}:${mm}`;
+  return `${h % 12 || 12}:${mm} ${h >= 12 ? 'PM' : 'AM'}`;
 };
 
 // One side of the dual clock — name, tz abbreviation, big time, date,
-// tinted by the phase of day.
-const ClockCard = ({ name, c, align }) => {
+// tinted by the phase of day. `chip` renders a per-person settings gear.
+const ClockCard = ({ name, c, align, chip }) => {
   const ph = phaseOf(Math.floor(c.mins / 60));
   const Icon = ph.icon;
   return (
-    <div className={`flex-1 rounded-xl border border-gray-200 dark:border-gray-700 bg-gradient-to-br ${ph.tint} to-transparent p-3 ${align}`}>
-      <div className="flex items-center justify-between">
-        <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400">{name} · {c.tz}</span>
-        <Icon className="w-3.5 h-3.5 text-gray-400" />
+    <div className={`relative flex-1 rounded-xl border border-gray-200 dark:border-gray-700 bg-gradient-to-br ${ph.tint} to-transparent p-3 ${align}`}>
+      <div className="flex items-center justify-between gap-1">
+        <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 truncate">{name} · {c.tz}</span>
+        <span className="flex items-center gap-0.5 shrink-0">
+          {chip}
+          <Icon className="w-3.5 h-3.5 text-gray-400" />
+        </span>
       </div>
       <div className="mt-1 text-2xl font-bold tabular-nums text-gray-900 dark:text-white">
         {c.time}<span className="text-xs font-medium text-gray-400">:{c.sec}</span>
+        {c.meridiem && <span className="text-sm font-semibold text-gray-500 dark:text-gray-400 ml-1">{c.meridiem}</span>}
       </div>
       <div className="text-[11px] text-gray-500 dark:text-gray-400">{c.day}</div>
     </div>
@@ -61,7 +71,8 @@ const ClockCard = ({ name, c, align }) => {
  */
 const WorldTimeWidget = () => {
   const { values } = useWidgetSettings('world-time');
-  const { friendName = 'Friend', myName = 'You', myZone = 'America/New_York', friendZone = 'Europe/Vienna' } = values;
+  const { friendName = 'Friend', myName = 'You', myZone = 'America/New_York', friendZone = 'Europe/Vienna', format = '12h' } = values;
+  const is24h = format === '24h';
   const wake = Math.min(23, Math.max(0, values.wakeHour ?? 7));
   const sleep = Math.min(23, Math.max(0, values.sleepHour ?? 23));
   const [now, setNow] = useState(() => new Date());
@@ -71,8 +82,8 @@ const WorldTimeWidget = () => {
     return () => clearInterval(t);
   }, []);
 
-  const my = useMemo(() => ({ ...clock(myZone, now), mins: minsOfDay(myZone, now), tz: tzShort(myZone, now) }), [now, myZone]);
-  const their = useMemo(() => ({ ...clock(friendZone, now), mins: minsOfDay(friendZone, now), tz: tzShort(friendZone, now) }), [now, friendZone]);
+  const my = useMemo(() => ({ ...clock(myZone, now, is24h), mins: minsOfDay(myZone, now), tz: tzShort(myZone, now) }), [now, myZone, is24h]);
+  const their = useMemo(() => ({ ...clock(friendZone, now, is24h), mins: minsOfDay(friendZone, now), tz: tzShort(friendZone, now) }), [now, friendZone, is24h]);
 
   // Signed offset (their clock − mine), snapped into (-12h, +12h].
   let diffMin = their.mins - my.mins;
@@ -123,15 +134,21 @@ const WorldTimeWidget = () => {
       </div>
 
       <div className="flex gap-2">
-        <ClockCard name={myName} c={my} align="text-left" />
-        <ClockCard name={friendName} c={their} align="text-right" />
+        <ClockCard
+          name={myName} c={my} align="text-left"
+          chip={<WidgetSettingsButton widgetId="world-time" fields={['myName', 'myZone']} />}
+        />
+        <ClockCard
+          name={friendName} c={their} align="text-right"
+          chip={<WidgetSettingsButton widgetId="world-time" fields={['friendName', 'friendZone', 'wakeHour', 'sleepHour']} />}
+        />
       </div>
 
       {/* Their 24h — awake window with the now-marker */}
       <div className="mt-3">
         <div className="flex justify-between text-[9px] font-medium text-gray-400 mb-1 px-0.5">
           <span>{friendName}'s day</span>
-          <span>12a&nbsp;&nbsp;&nbsp;6a&nbsp;&nbsp;&nbsp;12p&nbsp;&nbsp;&nbsp;6p&nbsp;&nbsp;&nbsp;12a</span>
+          <span>{is24h ? '0      6      12      18      24' : '12a     6a     12p     6p     12a'}</span>
         </div>
         <div className="relative h-2.5 rounded-full overflow-hidden bg-slate-700/40">
           {band.map((s) => (
@@ -151,7 +168,7 @@ const WorldTimeWidget = () => {
       </div>
 
       <div className="mt-2 text-[11px] text-gray-500 dark:text-gray-400 px-0.5">
-        Reachable window, your time: <span className="font-semibold text-gray-700 dark:text-gray-200">{hhmm(reachStart)} – {hhmm(reachEnd)}</span>
+        Reachable window, your time: <span className="font-semibold text-gray-700 dark:text-gray-200">{hhmm(reachStart, is24h)} – {hhmm(reachEnd, is24h)}</span>
       </div>
     </div>
   );
