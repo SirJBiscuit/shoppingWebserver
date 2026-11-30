@@ -66,6 +66,10 @@ export const WIDGETS = [
       ] },
       { key: 'wakeHour', label: 'They wake at (their time)', type: 'number', min: 0, max: 23, default: 7 },
       { key: 'sleepHour', label: 'They sleep at (their time)', type: 'number', min: 0, max: 23, default: 23 },
+      { key: 'myWorkStart', label: 'You start work at (your time)', type: 'number', min: 0, max: 23, default: 9 },
+      { key: 'myWorkEnd', label: 'You end work at (your time)', type: 'number', min: 0, max: 23, default: 17 },
+      { key: 'friendOnlineStart', label: 'Usually online from (their time)', type: 'number', min: 0, max: 23, default: 17 },
+      { key: 'friendOnlineEnd', label: 'Online until (their time)', type: 'number', min: 0, max: 23, default: 23 },
       { key: 'format', label: 'Time format', type: 'select', default: '12h', options: [
         { value: '12h', label: '12-hour (2:30 PM)' },
         { value: '24h', label: '24-hour (14:30)' },

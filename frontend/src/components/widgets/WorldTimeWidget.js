@@ -38,6 +38,17 @@ const hhmm = (mins, is24h) => {
   return `${h % 12 || 12}:${mm} ${h >= 12 ? 'PM' : 'AM'}`;
 };
 
+// Circular-axis band helper: [from,to) in minutes → 1–2 linear segments
+// clipped to [0,1440], so bands that wrap midnight render correctly.
+const clampSegs = (from, to) => {
+  const span = ((to - from) % 1440 + 1440) % 1440 || 1440;
+  if (span === 1440) return [{ from: 0, to: 1440 }];
+  const f = ((from % 1440) + 1440) % 1440;
+  const t = f + span;
+  return t <= 1440 ? [{ from: f, to: t }] : [{ from: f, to: 1440 }, { from: 0, to: t - 1440 }];
+};
+const segOverlap = (a, b) => Math.max(0, Math.min(a.to, b.to) - Math.max(a.from, b.from));
+
 // One side of the dual clock — name, tz abbreviation, big time, date,
 // tinted by the phase of day. `chip` renders a per-person settings gear.
 const ClockCard = ({ name, c, align, chip }) => {
@@ -52,7 +63,7 @@ const ClockCard = ({ name, c, align, chip }) => {
           <Icon className="w-3.5 h-3.5 text-gray-400" />
         </span>
       </div>
-      <div className="mt-1 text-2xl font-bold tabular-nums text-gray-900 dark:text-white">
+      <div className="mt-1 text-xl sm:text-2xl font-bold tabular-nums text-gray-900 dark:text-white">
         {c.time}<span className="text-xs font-medium text-gray-400">:{c.sec}</span>
         {c.meridiem && <span className="text-sm font-semibold text-gray-500 dark:text-gray-400 ml-1">{c.meridiem}</span>}
       </div>
@@ -75,6 +86,8 @@ const WorldTimeWidget = () => {
   const is24h = format === '24h';
   const wake = Math.min(23, Math.max(0, values.wakeHour ?? 7));
   const sleep = Math.min(23, Math.max(0, values.sleepHour ?? 23));
+  const workStart = Math.min(23, Math.max(0, values.myWorkStart ?? 9));
+  const workEnd = Math.min(23, Math.max(0, values.myWorkEnd ?? 17));
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -113,17 +126,37 @@ const WorldTimeWidget = () => {
   const reachStart = wakeM - diffMin, reachEnd = sleepM - diffMin;
   const dayDiff = their.day !== my.day;
 
-  // 24h band segments in awake/sleep order on their axis.
-  const band = wraps
-    ? [
-      { cls: 'bg-slate-600/50', from: 0, to: sleepM },
-      { cls: 'bg-emerald-500/60', from: wakeM, to: 1440 },
-    ]
-    : [
-      { cls: 'bg-slate-600/50', from: 0, to: wakeM },
-      { cls: 'bg-emerald-500/60', from: wakeM, to: sleepM },
-      { cls: 'bg-slate-600/50', from: sleepM, to: 1440 },
-    ];
+  // My work window mapped onto HIS axis + how much lands in his awake time.
+  const awakeSegs = clampSegs(wakeM, sleepM);
+  const workSegs = clampSegs(workStart * 60 + diffMin, workEnd * 60 + diffMin);
+  const sharedMin = workSegs.reduce((s, w) => s + awakeSegs.reduce((x, a) => x + segOverlap(w, a), 0), 0);
+  const workLenH = ((workEnd - workStart) % 24 + 24) % 24 || 24;
+  const sharedH = Math.round((sharedMin / 60) * 10) / 10;
+  const sharedTxt = sharedMin >= workLenH * 60
+    ? 'all while they\'re awake'
+    : `${sharedH}h shared, ${Math.round(((workLenH * 60 - sharedMin) / 60) * 10) / 10}h while they're out`;
+
+  // His "usually online" window on his axis → status + your-tz translation.
+  const onlineStart = Math.min(23, Math.max(0, values.friendOnlineStart ?? 17));
+  const onlineEnd = Math.min(23, Math.max(0, values.friendOnlineEnd ?? 23));
+  const onlineSegs = clampSegs(onlineStart * 60, onlineEnd * 60);
+  const isOnlineNow = onlineSegs.some((s) => their.mins >= s.from && their.mins < s.to);
+  const untilOnline = isOnlineNow ? 0 : (() => {
+    // minutes until the next online-segment start on his axis
+    let best = 1440;
+    for (const s of onlineSegs) {
+      const d = s.from >= their.mins ? s.from - their.mins : s.from + 1440 - their.mins;
+      if (d < best) best = d;
+    }
+    return best === 1440 ? 0 : best;
+  })();
+  const uoH = Math.floor(untilOnline / 60), uoM = untilOnline % 60;
+  // His online window translated to your timezone + where it meets your work.
+  const onlineMine = clampSegs(onlineStart * 60 - diffMin, onlineEnd * 60 - diffMin);
+  const workMine = clampSegs(workStart * 60, workEnd * 60);
+  const catchSegs = onlineMine.flatMap((o) =>
+    workMine.map((w) => ({ from: Math.max(o.from, w.from), to: Math.min(o.to, w.to) }))
+      .filter((s) => s.to > s.from));
 
   return (
     <div className="mb-6 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-sm p-4">
@@ -133,14 +166,14 @@ const WorldTimeWidget = () => {
         <span className="ml-auto text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-primary-500/10 text-primary-500">{diffTxt}</span>
       </div>
 
-      <div className="flex gap-2">
+      <div className="flex flex-col sm:flex-row gap-2">
         <ClockCard
           name={myName} c={my} align="text-left"
-          chip={<WidgetSettingsButton widgetId="world-time" fields={['myName', 'myZone']} />}
+          chip={<WidgetSettingsButton widgetId="world-time" fields={['myName', 'myZone', 'myWorkStart', 'myWorkEnd']} />}
         />
         <ClockCard
           name={friendName} c={their} align="text-right"
-          chip={<WidgetSettingsButton widgetId="world-time" fields={['friendName', 'friendZone', 'wakeHour', 'sleepHour']} />}
+          chip={<WidgetSettingsButton widgetId="world-time" fields={['friendName', 'friendZone', 'wakeHour', 'sleepHour', 'friendOnlineStart', 'friendOnlineEnd']} />}
         />
       </div>
 
@@ -150,14 +183,26 @@ const WorldTimeWidget = () => {
           <span>{friendName}'s day</span>
           <span>{is24h ? '0      6      12      18      24' : '12a     6a     12p     6p     12a'}</span>
         </div>
-        <div className="relative h-2.5 rounded-full overflow-hidden bg-slate-700/40">
-          {band.map((s) => (
-            <div key={s.from} className={`absolute top-0 bottom-0 ${s.cls}`} style={{ left: `${(s.from / 1440) * 100}%`, width: `${((s.to - s.from) / 1440) * 100}%` }} />
+        {/* three tracks on THEIR 24h axis: awake / usually-online / my work */}
+        <div className="relative h-4 rounded-full overflow-hidden bg-slate-700/40">
+          {awakeSegs.map((s) => (
+            <div key={`a${s.from}`} className="absolute top-0 h-1/3 bg-emerald-500/70" style={{ left: `${(s.from / 1440) * 100}%`, width: `${((s.to - s.from) / 1440) * 100}%` }} />
+          ))}
+          {onlineSegs.map((s) => (
+            <div key={`o${s.from}`} className="absolute top-1/3 h-1/3 bg-amber-400/70" style={{ left: `${(s.from / 1440) * 100}%`, width: `${((s.to - s.from) / 1440) * 100}%` }} />
+          ))}
+          {workSegs.map((s) => (
+            <div key={`w${s.from}`} className="absolute bottom-0 h-1/3 bg-indigo-400/70" style={{ left: `${(s.from / 1440) * 100}%`, width: `${((s.to - s.from) / 1440) * 100}%` }} />
           ))}
           <div
             className="absolute top-0 bottom-0 w-0.5 bg-white shadow-[0_0_4px_rgba(255,255,255,0.9)]"
             style={{ left: `${(their.mins / 1440) * 100}%` }}
           />
+        </div>
+        <div className="flex gap-3 mt-1 px-0.5 text-[9px] font-medium text-gray-400">
+          <span><i className="inline-block w-2 h-2 rounded-sm bg-emerald-500/70 mr-1" />awake</span>
+          <span><i className="inline-block w-2 h-2 rounded-sm bg-amber-400/70 mr-1" />usually online</span>
+          <span><i className="inline-block w-2 h-2 rounded-sm bg-indigo-400/70 mr-1" />your work</span>
         </div>
       </div>
 
@@ -167,8 +212,24 @@ const WorldTimeWidget = () => {
         {dayDiff && <span className="ml-auto font-normal opacity-75">different day</span>}
       </div>
 
-      <div className="mt-2 text-[11px] text-gray-500 dark:text-gray-400 px-0.5">
-        Reachable window, your time: <span className="font-semibold text-gray-700 dark:text-gray-200">{hhmm(reachStart, is24h)} – {hhmm(reachEnd, is24h)}</span>
+      <div className="mt-2 space-y-1 text-[11px] text-gray-500 dark:text-gray-400 px-0.5">
+        <div>
+          Reachable window, your time: <span className="font-semibold text-gray-700 dark:text-gray-200">{hhmm(reachStart, is24h)} – {hhmm(reachEnd, is24h)}</span>
+        </div>
+        <div>
+          Usually online, your time: <span className="font-semibold text-gray-700 dark:text-gray-200">{hhmm(onlineStart * 60 - diffMin, is24h)} – {hhmm(onlineEnd * 60 - diffMin, is24h)}</span>
+          {isOnlineNow
+            ? <span className="ml-1.5 font-semibold text-emerald-500">· online now</span>
+            : <span className="ml-1.5">· next in ~{uoH ? `${uoH}h ` : ''}{uoM}m</span>}
+        </div>
+        <div>
+          Your work → their time: <span className="font-semibold text-gray-700 dark:text-gray-200">{hhmm(workStart * 60 + diffMin, is24h)} – {hhmm(workEnd * 60 + diffMin, is24h)}</span> · {sharedTxt}
+        </div>
+        {catchSegs.length > 0 && (
+          <div className="font-semibold text-indigo-500 dark:text-indigo-300">
+            Best catch window (your time): {catchSegs.map((s) => `${hhmm(s.from, is24h)}–${hhmm(s.to, is24h)}`).join(', ')}
+          </div>
+        )}
       </div>
     </div>
   );
