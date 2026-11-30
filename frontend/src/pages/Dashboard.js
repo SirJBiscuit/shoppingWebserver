@@ -1693,6 +1693,11 @@ const Dashboard = () => {
       const finishedItems = items.length;
       const finishedChecked = checkedCount;
       const finishedCost = totalCost;
+      // Unchecked items vanish when the list completes — snapshot them so
+      // the Unpack screen can offer one-tap re-add onto the new list.
+      const skipped = items
+        .filter(i => i && !i.is_checked)
+        .map(i => ({ item_name: i.item_name, quantity: i.quantity || 1, unit: i.unit || '', price: i.price || 0, category: i.category || '', icon: i.item_icon || i.icon || null }));
       setTripSummary({ listName: finishedName, itemCount: finishedItems, checkedCount: finishedChecked, totalCost: finishedCost });
 
       // Success - no sound needed
@@ -1705,11 +1710,15 @@ const Dashboard = () => {
 
       // Move checked items to staging area — put-away there writes them
       // into Home Inventory, so adding them here too would double every row.
+      let stagedCount = 0;
       try {
-        await stagingAPI.moveFromShoppingList(activeList.id);
+        const moved = await stagingAPI.moveFromShoppingList(activeList.id);
+        stagedCount = moved?.data?.count ?? moved?.count ?? 0;
       } catch (stagingError) {
         console.error('Error moving to staging:', stagingError);
-        // Don't fail the whole operation if staging fails
+        // Don't fail the whole operation, but tell the user the unpack
+        // screen will be empty — silent staging failures were invisible.
+        error('Items could not be moved to Unpack — your trip completed, but nothing is staged to put away.');
       }
       
       // Award XP for completing trip
@@ -1760,6 +1769,8 @@ const Dashboard = () => {
               itemCount: finishedItems,
               checkedCount: finishedChecked,
               totalCost: finishedCost,
+              stagedCount,
+              skippedItems: skipped,
               completedAt: Date.now(),
             },
           },

@@ -122,10 +122,17 @@ router.post('/from-shopping-list/:listId', authenticateToken, async (req, res) =
 
       const stagingItem = stagingResult.rows[0];
 
-      // Generate rotation suggestions
-      const suggestions = await generateRotationSuggestions(req.user.id, stagingItem);
-      if (suggestions.length > 0) {
-        await saveRotationSuggestions(req.user.id, stagingItem.id, suggestions);
+      // Generate rotation suggestions — best-effort; a failure must not
+      // 500 the whole move and leave half the list unstaged.
+      let suggestionCount = 0;
+      try {
+        const suggestions = await generateRotationSuggestions(req.user.id, stagingItem);
+        if (suggestions.length > 0) {
+          await saveRotationSuggestions(req.user.id, stagingItem.id, suggestions);
+          suggestionCount = suggestions.length;
+        }
+      } catch (rotErr) {
+        console.warn('Rotation suggestions failed for staging item', stagingItem.id, ':', rotErr.message);
       }
 
       // Mark shopping list item as moved
@@ -138,7 +145,7 @@ router.post('/from-shopping-list/:listId', authenticateToken, async (req, res) =
 
       movedItems.push({
         ...stagingItem,
-        suggestions_count: suggestions.length
+        suggestions_count: suggestionCount
       });
     }
 

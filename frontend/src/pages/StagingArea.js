@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Package, CheckCircle, XCircle, AlertTriangle, ArrowRight, Trash2, Info, X, Home } from 'lucide-react';
+import { Package, CheckCircle, XCircle, AlertTriangle, ArrowRight, Trash2, Info, X, Home, RotateCcw } from 'lucide-react';
 import stagingAPI from '../services/stagingAPI';
 import inventoryAPI from '../services/inventoryAPI';
+import * as shoppingAPI from '../api/shopping';
 import StagingItemCard from '../components/staging/StagingItemCard';
 import RotationPanel from '../components/staging/RotationPanel';
 import Sidebar from '../components/Sidebar';
@@ -28,6 +29,33 @@ const StagingArea = () => {
   // stepper banner until it's dismissed.
   const trip = location.state?.trip || null;
   const dismissTrip = () => navigate(`${location.pathname}${location.search}`, { replace: true, state: {} });
+  // Skipped items snapshot carried in trip state — one-tap re-add onto the
+  // new active list for things that weren't bought this run.
+  const skippedItems = trip?.skippedItems || [];
+  const [reAdded, setReAdded] = useState(() => new Set());
+  const [reAddFailed, setReAddFailed] = useState(false);
+
+  const reAddSkipped = async (item) => {
+    try {
+      const lists = await shoppingAPI.getLists();
+      const active = (lists?.data || []).find(l => l.status === 'active' || l.status == null)
+        || (lists?.data || [])[0];
+      if (!active) throw new Error('no active list');
+      await shoppingAPI.addItem(active.id, {
+        itemName: item.item_name,
+        quantity: item.quantity || 1,
+        unit: item.unit || '',
+        price: item.price || 0,
+        category: item.category || undefined,
+        icon: item.icon || undefined,
+      });
+      setReAdded(prev => new Set([...prev, item.item_name]));
+      setReAddFailed(false);
+    } catch (e) {
+      console.error('Re-add skipped item failed:', e);
+      setReAddFailed(true);
+    }
+  };
 
   useEffect(() => {
     loadStagingItems();
@@ -194,6 +222,63 @@ const StagingArea = () => {
                     {i < arr.length - 1 && <ArrowRight size={16} className="text-white/70" />}
                   </React.Fragment>
                 ))}
+              </div>
+              {(trip.stagedCount === 0 && (trip.checkedCount ?? 0) > 0) && (
+                <p className="mt-3 text-sm bg-black/20 rounded-lg px-3 py-2 inline-block">
+                  Checked items didn't reach Unpack — they may already be staged or the move failed. Refresh to re-check.
+                </p>
+              )}
+            </div>
+          </motion.div>
+        )}
+
+        {/* Skipped items tray — unchecked items from the trip that would
+            otherwise vanish. Re-add them onto the new list in one tap. */}
+        {skippedItems.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="max-w-7xl mx-auto mb-6"
+          >
+            <div className="bg-amber-50 dark:bg-amber-900/20 border-2 border-dashed border-amber-300 dark:border-amber-700 rounded-2xl p-4">
+              <div className="flex items-center gap-2 mb-2 px-0.5">
+                <RotateCcw className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                <span className="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+                  Didn't buy ({skippedItems.length}) — tap + to put back on your list
+                </span>
+              </div>
+              {reAddFailed && (
+                <p className="text-xs text-red-600 dark:text-red-400 mb-2 px-0.5">
+                  Couldn't add to your list — try again from the list page.
+                </p>
+              )}
+              <div className="flex gap-2 overflow-x-auto scrollbar-3d pb-1">
+                {skippedItems.filter(i => !reAdded.has(i.item_name)).map((item) => (
+                  <div
+                    key={`skipped-${item.item_name}`}
+                    className="flex-shrink-0 flex items-center gap-1.5 pl-2.5 pr-1 py-1.5 rounded-full border-2 border-dashed border-amber-300 dark:border-amber-700 bg-white dark:bg-gray-800"
+                  >
+                    <span className="text-sm text-gray-700 dark:text-gray-300 whitespace-nowrap max-w-[9rem] truncate">
+                      {item.item_name}
+                    </span>
+                    {item.quantity > 1 && (
+                      <span className="text-[10px] text-gray-400">×{item.quantity}</span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => reAddSkipped(item)}
+                      className="w-6 h-6 flex items-center justify-center rounded-full bg-amber-200 dark:bg-amber-800 hover:bg-amber-300 dark:hover:bg-amber-700 text-amber-800 dark:text-amber-200 font-bold text-sm tap-target"
+                      title={`Re-add ${item.item_name} to your list`}
+                    >
+                      +
+                    </button>
+                  </div>
+                ))}
+                {skippedItems.every(i => reAdded.has(i.item_name)) && (
+                  <span className="text-xs text-amber-700 dark:text-amber-300 py-1.5 px-1">
+                    All skipped items are back on your list
+                  </span>
+                )}
               </div>
             </div>
           </motion.div>

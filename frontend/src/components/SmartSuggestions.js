@@ -170,7 +170,7 @@ const SmartSuggestionChips = ({
           >
             <RotateCcw className="w-3 h-3 flex-shrink-0" />
             <span className="text-xs font-semibold whitespace-nowrap">
-              Removed ({removedItems.length})
+              Removed &amp; trips ({removedItems.length})
             </span>
             {showRemovedSection ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
           </button>
@@ -184,7 +184,7 @@ const SmartSuggestionChips = ({
           <div className="flex items-center gap-1.5 mb-1 px-0.5">
             <RotateCcw className="w-3 h-3 text-gray-400" />
             <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 dark:text-gray-500">
-              Previously removed — tap to re-add
+              Removed &amp; previous trips — tap to re-add
             </span>
           </div>
           <div className="flex gap-2 overflow-x-auto scrollbar-3d pb-2 -mx-1 px-1">
@@ -194,9 +194,20 @@ const SmartSuggestionChips = ({
                 className="flex-shrink-0 flex items-center gap-1.5 pl-2 pr-1 py-1.5 rounded-full border-2 border-dashed border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-800/60"
               >
                 <SuggestionIcon icon={r.icon} />
-                <span className="text-sm text-gray-600 dark:text-gray-300 whitespace-nowrap max-w-[8rem] truncate" title="Previously removed — tap to re-add">
+                <span className="text-sm text-gray-600 dark:text-gray-300 whitespace-nowrap max-w-[8rem] truncate"
+                  title={r.source === 'list'
+                    ? (r.was_checked === false ? "Skipped on your last trip — tap to re-add" : "From a previous trip — tap to re-add")
+                    : "Previously removed — tap to re-add"}>
                   {r.item_name}
                 </span>
+                {r.source === 'list' && r.was_checked === false && (
+                  <span
+                    className="px-1 py-0.5 rounded text-[9px] font-semibold bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300"
+                    title="Unchecked on your last trip — never bought"
+                  >
+                    skipped
+                  </span>
+                )}
                 {r.times_removed > 1 && (
                   <span
                     className="px-1 py-0.5 rounded text-[9px] font-semibold bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400"

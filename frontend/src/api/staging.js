@@ -36,7 +36,7 @@ export const removeFromStaging = async (itemId) => {
 };
 
 export const moveFromShoppingList = async (listId) => {
-  const response = await fetch(`${API_URL}/api/staging/move-from-list/${listId}`, {
+  const response = await fetch(`${API_URL}/api/staging/from-shopping-list/${listId}`, {
     method: 'POST',
     headers: getAuthHeaders()
   });

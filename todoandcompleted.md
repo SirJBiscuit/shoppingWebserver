@@ -896,3 +896,11 @@ release note. No Devin/Windsurf attribution in commits, ever.
 - Tester tour copy: notes the tour + Beta replay button live only on the home page; pin step says bug/note/question (no "idea") and encourages dropping pins freely on problems, spots they'd change, and places where something's missing; closer pushes useful pins + home toolbar Beta button.
 - Beta Viewer FAB badge is now a number — the tester's message threads plus open polls still awaiting their vote; myFeedback loads on mount so the badge shows without opening the viewer.
 - Admin Viewer Submissions tab gains a test-submission box — admin posts through the real /beta/feedback endpoint (type/title/description) to exercise the submissions pipeline end-to-end; admin tour step mentions it.
+
+## Unpack flow repair + recovery feeds + inventory quick categories (latest)
+- ROOT CAUSE of empty Unpack: frontend api/staging.js called /api/staging/move-from-list/ — the backend route is /from-shopping-list/; every move 404'd and the catch silently swallowed it. URL fixed; staging errors now toast instead of console-only.
+- /lists/:id/complete no longer writes inventory (staging put-away is the single path — it double-added every row) and purchase_history/item_statistics now record checked items only (unchecked were never bought); dead determineStorageLocation helper removed.
+- Staging move route: rotation-suggestion generation is best-effort per item (a throw 500'd the whole move mid-loop, partial stage).
+- Skipped-item recovery: Dashboard snapshots unchecked items into trip state; StagingArea shows an amber "Didn't buy" tray under the trip banner — tap + re-adds to the active list via shoppingAPI.
+- /suggestions/recently-removed now also returns items from recent completed lists (source:'list', was_checked) deduped against active lists — SmartSuggestions "Removed & trips" tray badges skipped items.
+- FilterPanel category dropdown: replaced stale 9-item hardcoded list with unified CATEGORIES (item_category values) so all ~30 categories actually filter Home Inventory.

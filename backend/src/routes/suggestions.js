@@ -390,7 +390,8 @@ router.get('/recently-removed', async (req, res) => {
       [req.user.id]
     );
 
-    if (result.rows.length === 0) return res.json([]);
+    // (No early return on empty removal log — completed-list items below
+    // still feed the recovery tray.)
 
     // Names still sitting on a list need no re-add shortcut.
     const onList = await db.query(
@@ -402,11 +403,51 @@ router.get('/recently-removed', async (req, res) => {
     );
     const onSet = new Set(onList.rows.map(r => r.name));
 
+    const removed = result.rows
+      .filter(r => !onSet.has(r.item_name.toLowerCase()))
+      .map(r => ({ ...r, source: 'removed' }));
+
+    // Items from recently completed lists — especially unchecked ones,
+    // which vanish entirely on complete (not staged, not in the removal
+    // log). This is the "previous trips" recovery feed: tap to re-add
+    // without digging through list history.
+    const completedItems = await db.query(
+      `SELECT DISTINCT ON (LOWER(sli.item_name))
+         sli.item_name, sli.quantity, sli.unit, sli.price, sli.category,
+         sli.is_checked, sl.completed_at, sl.name AS list_name,
+         i.preferred_icon AS icon
+       FROM shopping_list_items sli
+       JOIN shopping_lists sl ON sl.id = sli.shopping_list_id
+       LEFT JOIN items i
+         ON i.user_id = sl.user_id AND LOWER(i.name) = LOWER(sli.item_name)
+       WHERE sl.user_id = $1 AND sl.status = 'completed'
+       ORDER BY LOWER(sli.item_name), sl.completed_at DESC`,
+      [req.user.id]
+    );
+
+    const seen = new Set(removed.map(r => r.item_name.toLowerCase()));
+    const fromLists = completedItems.rows
+      .filter(r => !onSet.has(r.item_name.toLowerCase()) && !seen.has(r.item_name.toLowerCase()))
+      .map(r => ({
+        item_name: r.item_name,
+        quantity: r.quantity,
+        unit: r.unit,
+        price: r.price,
+        category: r.category,
+        icon: r.icon,
+        was_checked: r.is_checked,
+        removed_at: r.completed_at,
+        source: 'list',
+      }));
+
     res.json(
-      result.rows
-        .filter(r => !onSet.has(r.item_name.toLowerCase()))
-        .sort((a, b) => new Date(b.removed_at) - new Date(a.removed_at))
-        .slice(0, 15)
+      [...removed, ...fromLists]
+        // Skipped (unchecked) items surface first — they're the ones that
+        // vanished — then by recency.
+        .sort((a, b) => (b.source === 'list' && b.was_checked === false ? 1 : 0)
+          - (a.source === 'list' && a.was_checked === false ? 1 : 0)
+          || new Date(b.removed_at) - new Date(a.removed_at))
+        .slice(0, 25)
     );
   } catch (error) {
     // Table may not exist pre-migration — degrade to empty, not 500.

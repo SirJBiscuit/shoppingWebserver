@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertCircle, TrendingDown, AlertTriangle, Star, Package, BarChart3, ArrowUpCircle } from 'lucide-react';
+import CATEGORIES from '../../utils/categories';
 
 /**
  * FilterPanel - Right panel for quick filters and actions
@@ -19,16 +20,12 @@ const FilterPanel = ({
   activeCategory = 'all',
   onCategoryChange
 }) => {
+  // Unified category set — item_category values stored on inventory rows
+  // (dairy_eggs, snacks, produce, ...), the same list QuickCategoryModal uses.
   const categories = [
     { id: 'all', label: 'All Categories', icon: '📦' },
-    { id: 'food', label: 'Food', icon: '🍎' },
-    { id: 'household', label: 'Household', icon: '🏠' },
-    { id: 'pet', label: 'Pet Supplies', icon: '🐾' },
-    { id: 'medical', label: 'Medical', icon: '💊' },
-    { id: 'cleaning', label: 'Cleaning', icon: '🧹' },
-    { id: 'tools', label: 'Tools', icon: '🔧' },
-    { id: 'beauty', label: 'Beauty', icon: '💄' },
-    { id: 'other', label: 'Other', icon: '📦' }
+    ...CATEGORIES.filter(c => c.value !== 'other').map(c => ({ id: c.value, label: c.label, icon: c.icon })),
+    { id: 'other', label: 'Other', icon: '📦' },
   ];
   const filters = [
     {
