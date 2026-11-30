@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Package, CheckCircle, XCircle, AlertTriangle, ArrowRight, Trash2, Info, X, Home, RotateCcw } from 'lucide-react';
+import { Package, CheckCircle, XCircle, AlertTriangle, ArrowRight, Trash2, Info, X, Home, RotateCcw, HelpCircle } from 'lucide-react';
 import stagingAPI from '../services/stagingAPI';
 import inventoryAPI from '../services/inventoryAPI';
 import * as shoppingAPI from '../api/shopping';
+import UnpackOnboarding, { unpackOnboardingKey } from '../components/UnpackOnboarding';
+import { useAuth } from '../context/AuthContext';
 import StagingItemCard from '../components/staging/StagingItemCard';
 import RotationPanel from '../components/staging/RotationPanel';
 import Sidebar from '../components/Sidebar';
@@ -16,6 +18,7 @@ import { formatQuantityPlain } from '../utils/formatQuantity';
  * Shows items waiting to be put away with smart rotation suggestions
  */
 const StagingArea = () => {
+  const { user } = useAuth();
   const [stagingItems, setStagingItems] = useState({ items: [], grouped: {}, total: 0 });
   const [selectedItem, setSelectedItem] = useState(null);
   const [suggestions, setSuggestions] = useState([]);
@@ -34,6 +37,22 @@ const StagingArea = () => {
   const skippedItems = trip?.skippedItems || [];
   const [reAdded, setReAdded] = useState(() => new Set());
   const [reAddFailed, setReAddFailed] = useState(false);
+
+  // Unpack spotlight tour — first visit auto-opens it (after items load
+  // so targets exist); the ? header button replays it anytime.
+  const [guideOpen, setGuideOpen] = useState(false);
+  const tourKey = unpackOnboardingKey(user?.id);
+  useEffect(() => {
+    if (loading || guideOpen) return;
+    if (localStorage.getItem(tourKey)) return;
+    const t = setTimeout(() => setGuideOpen(true), 600);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, tourKey]);
+  const closeGuide = () => {
+    setGuideOpen(false);
+    localStorage.setItem(tourKey, 'true');
+  };
 
   const reAddSkipped = async (item) => {
     try {
@@ -191,7 +210,7 @@ const StagingArea = () => {
             animate={{ opacity: 1, y: 0 }}
             className="max-w-7xl mx-auto mb-6"
           >
-            <div className="bg-gradient-to-r from-green-500 to-emerald-600 rounded-2xl p-6 text-white shadow-lg relative">
+            <div className="bg-gradient-to-r from-green-500 to-emerald-600 rounded-2xl p-6 text-white shadow-lg relative" data-staging-tour="banner">
               <button
                 type="button"
                 onClick={dismissTrip}
@@ -240,7 +259,7 @@ const StagingArea = () => {
             animate={{ opacity: 1, y: 0 }}
             className="max-w-7xl mx-auto mb-6"
           >
-            <div className="bg-amber-50 dark:bg-amber-900/20 border-2 border-dashed border-amber-300 dark:border-amber-700 rounded-2xl p-4">
+            <div className="bg-amber-50 dark:bg-amber-900/20 border-2 border-dashed border-amber-300 dark:border-amber-700 rounded-2xl p-4" data-staging-tour="skipped">
               <div className="flex items-center gap-2 mb-2 px-0.5">
                 <RotateCcw className="w-4 h-4 text-amber-600 dark:text-amber-400" />
                 <span className="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
@@ -331,9 +350,19 @@ const StagingArea = () => {
               {total} item{total !== 1 ? 's' : ''} waiting to be put away
             </p>
           </div>
-          
+
+          <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setGuideOpen(true)}
+            className="p-2.5 rounded-lg text-gray-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 transition-colors"
+            title="Unpack guide — replay the tour"
+          >
+            <HelpCircle size={20} />
+          </button>
           {total > 0 && (
             <button
+              data-staging-tour="put-away-all"
               onClick={handlePutAwayAll}
               className="px-6 py-3 bg-green-600 text-white rounded-lg font-semibold hover:bg-green-700 transition-colors flex items-center gap-2"
             >
@@ -341,6 +370,7 @@ const StagingArea = () => {
               Put Away All
             </button>
           )}
+          </div>
         </div>
       </div>
 
@@ -390,7 +420,7 @@ const StagingArea = () => {
       ) : (
         <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-4 gap-6">
           {/* Left: Staging Items */}
-          <div className="lg:col-span-2 space-y-6">
+          <div className="lg:col-span-2 space-y-6" data-staging-tour="items">
             {/* Fridge Items */}
             {grouped.fridge && grouped.fridge.length > 0 && (
               <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-lg p-6">
@@ -456,7 +486,7 @@ const StagingArea = () => {
           </div>
 
           {/* Middle: Rotation Panel */}
-          <div className="lg:col-span-1">
+          <div className="lg:col-span-1" data-staging-tour="rotation">
             <div className="sticky top-4">
               {selectedItem ? (
                 <RotationPanel
@@ -484,7 +514,7 @@ const StagingArea = () => {
           </div>
 
           {/* Far Right: Pantry Preview */}
-          <div className="lg:col-span-1">
+          <div className="lg:col-span-1" data-staging-tour="pantry">
             <div className="sticky top-4">
               <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-lg overflow-hidden">
                 <div className="bg-gradient-to-r from-green-500 to-emerald-600 p-4 text-white">
@@ -544,6 +574,9 @@ const StagingArea = () => {
         onConfirm={confirmState?.onConfirm || (() => setConfirmState(null))}
         onCancel={() => setConfirmState(null)}
       />
+
+      {/* Unpack spotlight tour */}
+      <UnpackOnboarding open={guideOpen} onClose={closeGuide} />
     </div>
   );
 };

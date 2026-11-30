@@ -21,6 +21,64 @@ const callerIsTester = async (userId) => {
   return rows[0]?.is_beta_tester === true;
 };
 
+// Global DM switch + per-tester daily cap (single-row beta_dm_settings,
+// migration 126). Missing table pre-migration → defaults (open).
+const dmSettings = async () => {
+  try {
+    const { rows } = await db.query('SELECT dm_enabled, tester_daily_limit FROM beta_dm_settings WHERE id = TRUE');
+    return rows[0] || { dm_enabled: true, tester_daily_limit: 0 };
+  } catch {
+    return { dm_enabled: true, tester_daily_limit: 0 };
+  }
+};
+
+const testerCanDm = async (userId) => {
+  try {
+    const { rows } = await db.query('SELECT can_dm FROM beta_testers WHERE user_id = $1', [userId]);
+    return rows[0]?.can_dm !== false; // missing row/column → allowed
+  } catch {
+    return true;
+  }
+};
+
+const testerMessagesToday = async (userId) => {
+  const { rows } = await db.query(
+    `SELECT COUNT(*)::int AS n FROM beta_messages
+      WHERE sender_id = $1 AND created_at >= CURRENT_DATE`,
+    [userId]
+  );
+  return rows[0]?.n || 0;
+};
+
+/**
+ * GET /api/beta/messages/status
+ * Tester-facing: is DM enabled, is it enabled for me, and how much of my
+ * daily cap (if any) is used. Admins get the global flag only.
+ */
+router.get('/status', authenticateToken, async (req, res) => {
+  try {
+    const s = await dmSettings();
+    if (req.user.isAdmin) {
+      return res.json({ dm_enabled: s.dm_enabled, tester_daily_limit: s.tester_daily_limit });
+    }
+    if (!(await callerIsTester(req.user.id))) {
+      return res.status(403).json({ error: 'Beta messaging is for beta testers' });
+    }
+    const can_dm = await testerCanDm(req.user.id);
+    const used = s.tester_daily_limit > 0 ? await testerMessagesToday(req.user.id) : 0;
+    res.json({
+      dm_enabled: s.dm_enabled,
+      can_dm,
+      tester_daily_limit: s.tester_daily_limit,
+      used_today: used,
+      remaining: s.tester_daily_limit > 0 ? Math.max(0, s.tester_daily_limit - used) : null,
+    });
+  } catch (e) {
+    console.error('Beta messages status error:', e);
+    res.status(500).json({ error: 'Failed to load status' });
+  }
+});
+
 // Resolve a chat partner: must be an admin↔tester pairing in either direction.
 const resolvePeer = async (callerId, callerIsAdmin, peerId) => {
   const { rows } = await db.query(
@@ -131,6 +189,27 @@ router.post('/', authenticateToken, async (req, res) => {
     if (peerId === req.user.id) return res.status(400).json({ error: 'Cannot message yourself' });
     const { error, msg } = await resolvePeer(req.user.id, req.user.isAdmin, peerId);
     if (error) return res.status(error).json({ error: msg });
+
+    // Tester→admin DMs respect the admin's controls: global switch,
+    // per-tester can_dm, and an optional daily cap. Admins always can.
+    if (!req.user.isAdmin) {
+      const s = await dmSettings();
+      if (!s.dm_enabled) {
+        return res.status(403).json({ error: 'Direct messages are turned off right now', code: 'dm_disabled' });
+      }
+      if (!(await testerCanDm(req.user.id))) {
+        return res.status(403).json({ error: 'Direct messages are off for your account', code: 'dm_blocked' });
+      }
+      if (s.tester_daily_limit > 0) {
+        const used = await testerMessagesToday(req.user.id);
+        if (used >= s.tester_daily_limit) {
+          return res.status(429).json({
+            error: `Daily message limit reached (${s.tester_daily_limit}/day) — try again tomorrow`,
+            code: 'dm_limit', limit: s.tester_daily_limit, used,
+          });
+        }
+      }
+    }
 
     const { rows } = await db.query(
       `INSERT INTO beta_messages (sender_id, recipient_id, body)

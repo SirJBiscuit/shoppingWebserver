@@ -5,6 +5,7 @@ import api from '../../services/api';
 import { motion } from 'framer-motion';
 import FormattedNote from '../FormattedNote';
 import BetaChatroom from './BetaChatroom';
+import BetaChat from './BetaChat';
 import ConfirmModal from '../../limbo/modals/ConfirmModal';
 import { Popup, Portal, Connector, ScrollStrip, useCornerStack, useCornerOffset, usePanelShift, setPanelShift, useIsMobile, useFloatSide, useRailCollapsed, setRailCollapsed } from '../../utils/autoPlacement';
 import BtcsFloatPanel from '../admin/BtcsFloatPanel';
@@ -384,6 +385,7 @@ const BetaPinLayer = () => {
   const [histActor, setHistActor] = useState('all');
   // Tester panel — own feedback threads + compose
   const [testerTab, setTesterTab] = useState('votes');
+  const [chatView, setChatView] = useState('room'); // 'room' | 'dm' — tester chat tab
   const [guideOpen, setGuideOpen] = useState(false); // beta tester tour
   const [limits, setLimits] = useState(null); // /api/beta/my-limits
   const [abPair, setAbPair] = useState(null); // {a_id,a_term,b_id,b_term,kind} | 'empty'
@@ -2608,7 +2610,26 @@ const BetaPinLayer = () => {
 
           {testerTab === 'chat' && (
             <div className="flex-1 min-h-0 p-2 flex flex-col">
-              <BetaChatroom className="flex-1 min-h-0" />
+              {/* Room = the shared beta chatroom; Direct = private admin DMs */}
+              <div className="flex items-center gap-1 mb-2 px-0.5">
+                {[['room', 'Room'], ['dm', 'Direct']].map(([v, label]) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => setChatView(v)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors ${
+                      chatView === v
+                        ? 'bg-violet-600 text-white'
+                        : 'text-slate-400 hover:text-slate-200 bg-slate-800/60'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {chatView === 'room'
+                ? <BetaChatroom className="flex-1 min-h-0" />
+                : <div className="flex-1 min-h-0 overflow-y-auto scrollbar-3d"><BetaChat /></div>}
             </div>
           )}
 

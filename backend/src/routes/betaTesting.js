@@ -366,7 +366,7 @@ router.get('/admin/testers', authenticateToken, isAdmin, async (req, res) => {
       `SELECT u.id, u.username, u.created_at AS user_created_at, u.is_beta_tester,
               bt.id AS beta_tester_id, bt.beta_username, bt.display_name, bt.country, bt.state,
               bt.registered_at, bt.last_active, bt.accepted_data_policy,
-              bt.suspended, bt.beta_expires_at, bt.admin_notes,
+              bt.suspended, bt.beta_expires_at, bt.admin_notes, bt.can_dm,
               bc.code AS beta_code, bc.expires_at AS code_expires_at,
               COUNT(DISTINCT bf.id) AS feedback_count,
               MAX(bf.created_at) AS last_feedback_at
@@ -377,7 +377,7 @@ router.get('/admin/testers', authenticateToken, isAdmin, async (req, res) => {
        GROUP BY u.id, u.username, u.created_at, u.is_beta_tester,
                 bt.id, bt.beta_username, bt.display_name, bt.country, bt.state,
                 bt.registered_at, bt.last_active, bt.accepted_data_policy,
-                bt.suspended, bt.beta_expires_at, bt.admin_notes,
+                bt.suspended, bt.beta_expires_at, bt.admin_notes, bt.can_dm,
                 bc.code, bc.expires_at
        ORDER BY bt.registered_at DESC`
     );
@@ -514,7 +514,7 @@ router.get('/admin/testers/:id/activity', authenticateToken, isAdmin, async (req
 // Edit tester fields (admin only) — display name, admin notes, suspension
 router.patch('/admin/testers/:id', authenticateToken, isAdmin, async (req, res) => {
   try {
-    const { displayName, adminNotes, suspended, betaExpiresAt, canChat } = req.body;
+    const { displayName, adminNotes, suspended, betaExpiresAt, canChat, canDm } = req.body;
     const updates = [];
     const values = [];
     let i = 1;
@@ -528,6 +528,7 @@ router.patch('/admin/testers/:id', authenticateToken, isAdmin, async (req, res) 
       updates.push(`beta_expires_at = $${i++}`); values.push(d);
     }
     if (canChat !== undefined) { updates.push(`can_chat = $${i++}`); values.push(!!canChat); }
+    if (canDm !== undefined) { updates.push(`can_dm = $${i++}`); values.push(!!canDm); }
 
     if (updates.length === 0) {
       return res.status(400).json({ error: 'No fields to update' });
@@ -546,6 +547,40 @@ router.patch('/admin/testers/:id', authenticateToken, isAdmin, async (req, res) 
   } catch (error) {
     console.error('Error updating beta tester:', error);
     res.status(500).json({ error: 'Failed to update beta tester' });
+  }
+});
+
+// Global DM controls (admin only): kill switch + per-tester daily cap.
+// tester_daily_limit 0 = unlimited.
+router.get('/admin/dm-settings', authenticateToken, isAdmin, async (req, res) => {
+  try {
+    const { rows } = await db.query('SELECT dm_enabled, tester_daily_limit FROM beta_dm_settings WHERE id = TRUE');
+    res.json(rows[0] || { dm_enabled: true, tester_daily_limit: 0 });
+  } catch (error) {
+    console.error('Error reading dm settings:', error);
+    res.status(500).json({ error: 'Failed to read dm settings' });
+  }
+});
+
+router.put('/admin/dm-settings', authenticateToken, isAdmin, async (req, res) => {
+  try {
+    const { dmEnabled, testerDailyLimit } = req.body;
+    const limit = testerDailyLimit === undefined || testerDailyLimit === null
+      ? undefined
+      : Math.max(0, Math.min(500, parseInt(testerDailyLimit, 10) || 0));
+    await db.query(
+      `UPDATE beta_dm_settings SET
+         dm_enabled = COALESCE($1, dm_enabled),
+         tester_daily_limit = COALESCE($2, tester_daily_limit),
+         updated_at = NOW()
+       WHERE id = TRUE`,
+      [dmEnabled === undefined ? null : !!dmEnabled, limit === undefined ? null : limit]
+    );
+    const { rows } = await db.query('SELECT dm_enabled, tester_daily_limit FROM beta_dm_settings WHERE id = TRUE');
+    res.json(rows[0]);
+  } catch (error) {
+    console.error('Error updating dm settings:', error);
+    res.status(500).json({ error: 'Failed to update dm settings' });
   }
 });
 

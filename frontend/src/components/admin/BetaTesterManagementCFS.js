@@ -54,6 +54,12 @@ const BetaTesterManagementCFS = ({ config = {}, isEditing = false, onConfigChang
   const [sortBy, setSortBy] = useState('quality'); // quality, activity, feedback, items, score
   const [btcsTester, setBtcsTester] = useState(null); // tester whose BTCS modal is open
 
+  // Global DM rules — kill switch + per-tester daily cap (beta_dm_settings)
+  const [dmSettings, setDmSettings] = useState(null);
+  const [showDmSettings, setShowDmSettings] = useState(false);
+  const [dmLimitInput, setDmLimitInput] = useState('');
+  const [savingDmSettings, setSavingDmSettings] = useState(false);
+
   // Default configuration
   const defaultConfig = {
     showInactive: true,
@@ -64,8 +70,38 @@ const BetaTesterManagementCFS = ({ config = {}, isEditing = false, onConfigChang
   useEffect(() => {
     if (!isEditing) {
       fetchTesters();
+      api.get('/beta/admin/dm-settings')
+        .then((r) => {
+          setDmSettings(r.data);
+          setDmLimitInput(String(r.data?.tester_daily_limit ?? 0));
+        })
+        .catch(() => setDmSettings(null));
     }
   }, [isEditing]);
+
+  const saveDmSettings = async (patch) => {
+    setSavingDmSettings(true);
+    try {
+      const r = await api.put('/beta/admin/dm-settings', patch);
+      setDmSettings(r.data);
+      setDmLimitInput(String(r.data?.tester_daily_limit ?? 0));
+    } catch (e) {
+      console.error('DM settings save failed:', e);
+    } finally {
+      setSavingDmSettings(false);
+    }
+  };
+
+  const handleToggleTesterDm = async (tester) => {
+    const next = !(tester.can_dm !== false);
+    try {
+      await api.patch(`/beta/admin/testers/${tester.id}`, { canDm: next });
+      setTesters(testers.map(t => t.id === tester.id ? { ...t, can_dm: next } : t));
+      if (selectedTester?.id === tester.id) setSelectedTester(s => ({ ...s, can_dm: next }));
+    } catch (e) {
+      console.error('DM toggle failed:', e);
+    }
+  };
 
   const fetchTesters = async () => {
     setLoading(true);
@@ -465,7 +501,61 @@ const BetaTesterManagementCFS = ({ config = {}, isEditing = false, onConfigChang
             <option value="items">Sort by Items</option>
             <option value="score">Sort by BTCS</option>
           </select>
+
+          {/* DM rules — global tester→admin messaging switch + daily cap */}
+          <button
+            type="button"
+            onClick={() => setShowDmSettings(v => !v)}
+            className={`px-4 py-2 border rounded-lg flex items-center gap-1.5 text-sm font-semibold transition-colors ${
+              dmSettings && dmSettings.dm_enabled === false
+                ? 'border-red-300 dark:border-red-700 text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/20'
+                : 'border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 hover:border-purple-400'
+            }`}
+            title="Tester direct-message rules"
+          >
+            <MessageSquare className="w-4 h-4" />
+            DM rules
+            {dmSettings && dmSettings.dm_enabled === false && <span className="text-[10px] font-bold">· OFF</span>}
+            {dmSettings && dmSettings.dm_enabled !== false && dmSettings.tester_daily_limit > 0 && (
+              <span className="text-[10px] font-bold text-purple-600 dark:text-purple-400">· {dmSettings.tester_daily_limit}/day</span>
+            )}
+          </button>
         </div>
+
+        {showDmSettings && (
+          <div className="mt-3 pt-3 border-t border-gray-200 dark:border-gray-700 flex flex-wrap items-center gap-4">
+            <label className="flex items-center gap-2 text-sm font-semibold text-gray-700 dark:text-gray-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={dmSettings?.dm_enabled !== false}
+                disabled={savingDmSettings}
+                onChange={(e) => saveDmSettings({ dmEnabled: e.target.checked })}
+                className="w-4 h-4 accent-purple-600"
+              />
+              Tester → admin messages
+            </label>
+            <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400">
+              Daily cap per tester
+              <input
+                type="number"
+                min="0"
+                max="500"
+                value={dmLimitInput}
+                onChange={(e) => setDmLimitInput(e.target.value)}
+                onBlur={() => {
+                  const n = Math.max(0, Math.min(500, parseInt(dmLimitInput, 10) || 0));
+                  if (n !== (dmSettings?.tester_daily_limit ?? 0)) saveDmSettings({ testerDailyLimit: n });
+                }}
+                className="w-20 px-2 py-1 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white text-sm"
+              />
+              <span className="text-xs text-gray-400">0 = unlimited</span>
+            </label>
+            {savingDmSettings && <span className="text-xs text-gray-400">Saving…</span>}
+            <span className="text-[11px] text-gray-400 dark:text-gray-500">
+              Per-tester off switch is in each tester's Communicate controls.
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Testers — master list + detail sidebar */}
@@ -509,6 +599,7 @@ const BetaTesterManagementCFS = ({ config = {}, isEditing = false, onConfigChang
               onActivity={(kind) => openActivity(testers.find(t => t.id === selectedTester.id) || selectedTester, kind)}
               onChat={() => setChatTester(testers.find(t => t.id === selectedTester.id) || selectedTester)}
               onBtcs={() => setBtcsTester(testers.find(t => t.id === selectedTester.id) || selectedTester)}
+              onToggleDm={() => handleToggleTesterDm(testers.find(t => t.id === selectedTester.id) || selectedTester)}
             />
           ) : (
             <div className="bg-white dark:bg-gray-800 rounded-xl shadow-lg p-12 text-center">
@@ -1062,7 +1153,7 @@ const ControlItem = ({ icon: Icon, label, desc, onClick, tint, danger }) => (
   </button>
 );
 
-const TesterSidebar = ({ tester, qualityScore, activityLevel, onClose, onSendThankYou, onConvert, onRemove, onExtend, onSuspend, onEdit, onResetPassword, onActivity, onChat, onBtcs }) => {
+const TesterSidebar = ({ tester, qualityScore, activityLevel, onClose, onSendThankYou, onConvert, onRemove, onExtend, onSuspend, onEdit, onResetPassword, onActivity, onChat, onBtcs, onToggleDm }) => {
   const stars = Math.round(qualityScore / 20);
   const expired = tester.days_left != null && tester.days_left <= 0;
 
@@ -1176,6 +1267,13 @@ const TesterSidebar = ({ tester, qualityScore, activityLevel, onClose, onSendTha
             <div className="rounded-xl border border-gray-200 dark:border-gray-700 divide-y divide-gray-100 dark:divide-gray-700/60">
               <ControlItem icon={MessageSquare} label="Chat" desc="Open the instant message thread" onClick={onChat} tint="from-violet-500 to-violet-600" />
               <ControlItem icon={Gift} label="Send thank-you" desc="Personal appreciation message" onClick={onSendThankYou} tint="from-pink-500 to-pink-600" />
+              <ControlItem
+                icon={tester.can_dm === false ? Ban : MessageSquare}
+                label={tester.can_dm === false ? 'DMs blocked' : 'Allow DMs'}
+                desc={tester.can_dm === false ? 'Their messages to admins are off — tap to allow' : 'They can message admins — tap to block'}
+                onClick={onToggleDm}
+                tint={tester.can_dm === false ? 'from-red-500 to-red-600' : 'from-emerald-500 to-emerald-600'}
+              />
             </div>
           </div>
           <div>

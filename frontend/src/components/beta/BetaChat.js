@@ -24,6 +24,11 @@ const BetaChat = ({ peerId = null, peerName = null }) => {
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState(null);
+  // Admin DM controls — testers get {dm_enabled, can_dm, tester_daily_limit,
+  // used_today, remaining}; null until loaded (admins skip the fetch).
+  const [status, setStatus] = useState(null);
+  const isAdmin = user?.isAdmin || user?.is_admin;
   const lastId = useRef(0);
   const bottomRef = useRef(null);
   const draftRef = useRef(null);
@@ -83,18 +88,44 @@ const BetaChat = ({ peerId = null, peerName = null }) => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages.length]);
 
+  /* ---------- DM status (testers only) ---------- */
+  const loadStatus = useCallback(async () => {
+    try {
+      const { data } = await api.get('/beta/messages/status');
+      setStatus(data);
+    } catch {
+      setStatus(null); // unreachable → leave composer open, send errors surface
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isAdmin) loadStatus();
+  }, [isAdmin, loadStatus]);
+
+  const blockedReason = !status ? null
+    : status.dm_enabled === false ? 'Direct messages are turned off by the admin right now.'
+    : status.can_dm === false ? 'Direct messages are off for your account — ask in the chatroom instead.'
+    : status.remaining === 0 ? `Daily limit reached (${status.tester_daily_limit}/day) — try again tomorrow.`
+    : null;
+
   const send = async () => {
     const body = draft.trim();
-    if (!body || !active || sending) return;
+    if (!body || !active || sending || blockedReason) return;
     setSending(true);
+    setSendError(null);
     try {
       const { data } = await api.post('/beta/messages', { to: active.id, body });
       lastId.current = Math.max(lastId.current, data.id);
       setMessages((prev) => [...prev, data]);
       setDraft('');
       draftRef.current?.focus();
+      if (status?.remaining != null) {
+        setStatus((s) => s && ({ ...s, used_today: (s.used_today || 0) + 1, remaining: Math.max(0, s.remaining - 1) }));
+      }
     } catch (e) {
-      console.error('Beta chat send:', e);
+      const msg = e?.response?.data?.error;
+      setSendError(msg || 'Message failed to send — try again');
+      if (e?.response?.status === 403 || e?.response?.status === 429) loadStatus();
     } finally {
       setSending(false);
     }
@@ -153,24 +184,37 @@ const BetaChat = ({ peerId = null, peerName = null }) => {
           <div ref={bottomRef} />
         </div>
 
-        <div className="px-3 py-2.5 border-t border-gray-200 dark:border-gray-700 flex items-center gap-2">
-          <input
-            ref={draftRef}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
-            placeholder="Type a message…"
-            maxLength={2000}
-            className="flex-1 px-3 py-2 text-sm rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-white focus:ring-2 focus:ring-purple-500 focus:border-transparent"
-          />
-          <button
-            onClick={send}
-            disabled={sending || !draft.trim()}
-            className="p-2.5 rounded-lg bg-purple-600 hover:bg-purple-700 disabled:opacity-40 text-white transition-colors"
-            title="Send"
-          >
-            <Send className="w-4 h-4" />
-          </button>
+        <div className="px-3 py-2.5 border-t border-gray-200 dark:border-gray-700">
+          {(blockedReason || sendError) && (
+            <p className={`text-[11px] mb-1.5 ${blockedReason ? 'text-amber-600 dark:text-amber-400' : 'text-red-500'}`}>
+              {blockedReason || sendError}
+            </p>
+          )}
+          <div className="flex items-center gap-2">
+            <input
+              ref={draftRef}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
+              placeholder={blockedReason ? 'Messaging unavailable' : 'Type a message…'}
+              maxLength={2000}
+              disabled={!!blockedReason}
+              className="flex-1 px-3 py-2 text-sm rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-white focus:ring-2 focus:ring-purple-500 focus:border-transparent disabled:opacity-50"
+            />
+            {status?.remaining != null && !blockedReason && (
+              <span className="text-[10px] font-semibold text-gray-400 dark:text-gray-500 whitespace-nowrap" title="Messages left today">
+                {status.remaining} left
+              </span>
+            )}
+            <button
+              onClick={send}
+              disabled={sending || !draft.trim() || !!blockedReason}
+              className="p-2.5 rounded-lg bg-purple-600 hover:bg-purple-700 disabled:opacity-40 text-white transition-colors"
+              title="Send"
+            >
+              <Send className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </div>
     );
