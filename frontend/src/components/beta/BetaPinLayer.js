@@ -19,10 +19,11 @@ import {
   BarChart3, ThumbsUp, ThumbsDown, Lock, Pencil, Move, Download, RotateCcw,
   LocateFixed, Copy, Flag, Bug, Lightbulb, AlertTriangle, HelpCircle, Star,
   Crosshair, Ghost, PanelRightClose, PanelRightOpen, PanelLeftClose, Pin, Archive,
-  Search, SlidersHorizontal, ListChecks, StickyNote, MapPinned, Activity, Award, Brain
+  Search, SlidersHorizontal, ListChecks, StickyNote, MapPinned, Activity, Award, Brain, BookOpen
 } from 'lucide-react';
 import MdlFloatPanel from '../admin/MdlFloatPanel';
 import LearningAnalyticsFloatPanel from '../admin/LearningAnalyticsFloatPanel';
+import FeatureWikiFloatPanel from '../admin/FeatureWikiFloatPanel';
 
 // ---------------------------------------------------------------------------
 // BetaPinLayer — global beta feedback overlay
@@ -772,6 +773,7 @@ const BetaPinLayer = () => {
   const [btcsPanelOpen, setBtcsPanelOpen] = useState(false);
   const [mdlPanelOpen, setMdlPanelOpen] = useState(false);
   const [analyticsOpen, setAnalyticsOpen] = useState(false);
+  const [wikiOpen, setWikiOpen] = useState(false);
   const railCollapsed = useRailCollapsed(); // the admin rail folds away to a tab above itself
   const [services, setServices] = useState(null);
   useEffect(() => {
@@ -1131,12 +1133,14 @@ const BetaPinLayer = () => {
     const openBtcs = () => setBtcsPanelOpen(true);
     const openViewer = () => setPanelOpen(true);
     const openAnalytics = () => setAnalyticsOpen(true);
+    const openWiki = () => setWikiOpen(true);
     const toggleInspect = () => setInspectMode((v) => !v);
     const openGuide = () => setGuideOpen(true);
     window.addEventListener('beta:dropPinAt', onDropAt);
     window.addEventListener('beta:openBtcs', openBtcs);
     window.addEventListener('beta:openViewer', openViewer);
     window.addEventListener('beta:openAnalytics', openAnalytics);
+    window.addEventListener('beta:openWiki', openWiki);
     window.addEventListener('beta:toggleInspect', toggleInspect);
     window.addEventListener('beta:openGuide', openGuide);
     return () => {
@@ -1144,6 +1148,7 @@ const BetaPinLayer = () => {
       window.removeEventListener('beta:openBtcs', openBtcs);
       window.removeEventListener('beta:openViewer', openViewer);
       window.removeEventListener('beta:openAnalytics', openAnalytics);
+      window.removeEventListener('beta:openWiki', openWiki);
       window.removeEventListener('beta:toggleInspect', toggleInspect);
       window.removeEventListener('beta:openGuide', openGuide);
     };
@@ -3071,6 +3076,11 @@ const BetaPinLayer = () => {
             className={`p-2 rounded-lg transition ${analyticsOpen ? 'bg-cyan-600/30 text-cyan-300' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'}`}
             title="Usage Learning — user activity, funnels, widget usage, errors, tracking controls & export"
           ><BarChart3 className="w-4 h-4" /></button>
+          <button
+            onClick={() => setWikiOpen((v) => !v)}
+            className={`p-2 rounded-lg transition ${wikiOpen ? 'bg-indigo-600/30 text-indigo-300' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'}`}
+            title="Feature Wiki — how every feature in the app works (floating encyclopedia)"
+          ><BookOpen className="w-4 h-4" /></button>
           <div className="w-6 h-px bg-slate-700 my-0.5" />
           <button
             onClick={() => setStackHidden((v) => !v)}
@@ -3110,6 +3120,11 @@ const BetaPinLayer = () => {
       {/* Usage Learning floating panel — analytics + tracking controls (rail BarChart button) */}
       {isAdmin && analyticsOpen && (
         <LearningAnalyticsFloatPanel onClose={() => setAnalyticsOpen(false)} />
+      )}
+
+      {/* Feature Wiki floating panel — every app feature explained (rail BookOpen button) */}
+      {isAdmin && wikiOpen && (
+        <FeatureWikiFloatPanel onClose={() => setWikiOpen(false)} />
       )}
 
       {/* Service status popover — sits beside the admin rail */}
@@ -3341,10 +3356,14 @@ const BetaPinLayer = () => {
                     }}
                     className="mt-1 accent-blue-500"
                   />
-                  <span className="w-2.5 h-2.5 rounded-full mt-1.5 shrink-0" style={{ background: sevOf(p.severity).color }} />
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full mt-1.5 shrink-0 ${p.author_is_admin ? 'ring-2 ring-amber-400/70' : ''}`}
+                    style={{ background: p.author_is_admin ? '#f59e0b' : sevOf(p.severity).color }}
+                  />
                   <span className="min-w-0 flex-1" onClick={(e) => { e.preventDefault(); goToPin(p); }}>
                     <span className="flex items-center gap-1.5 text-xs text-slate-400">
-                      <span className="truncate">{p.username}</span>
+                      <span className={`truncate ${p.author_is_admin ? 'text-amber-400 font-semibold' : ''}`}>{p.username}</span>
+                      {p.author_is_admin && <span className="text-[8px] font-bold uppercase px-1 rounded bg-amber-500/20 text-amber-400 shrink-0">admin</span>}
                       <span>·</span><span className="truncate">{p.page_path}</span>
                       <span>·</span><span>{relTime(p.created_at)}</span>
                     </span>
