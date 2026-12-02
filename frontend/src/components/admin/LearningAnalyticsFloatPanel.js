@@ -1,13 +1,15 @@
 import { useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Minus, BarChart3, Users, ShieldCheck, Settings2 } from 'lucide-react';
+import { X, Minus, BarChart3, Users, ShieldCheck, Settings2, Sparkles, GraduationCap } from 'lucide-react';
 import { Portal } from '../../utils/autoPlacement';
 import LearningAnalyticsPanel from './LearningAnalyticsPanel';
 
 const VIEWS = [
+  { id: 'digest', label: 'Digest', Icon: Sparkles },
   { id: 'analytics', label: 'Analytics', Icon: BarChart3 },
   { id: 'users', label: 'Users', Icon: Users },
   { id: 'cohort', label: 'Beta cohort', Icon: ShieldCheck },
+  { id: 'training', label: 'Training', Icon: GraduationCap },
   { id: 'controls', label: 'Controls', Icon: Settings2 },
 ];
 
@@ -24,7 +26,7 @@ const VIEWS = [
 const LearningAnalyticsFloatPanel = ({ onClose }) => {
   const [pos, setPos] = useState(null);
   const [minimized, setMinimized] = useState(false);
-  const [view, setView] = useState('analytics');
+  const [view, setView] = useState('digest');
   const drag = useRef(null);
 
   const onPointerDown = (e) => {

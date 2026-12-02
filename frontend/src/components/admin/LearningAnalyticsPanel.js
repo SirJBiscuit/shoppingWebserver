@@ -6,6 +6,7 @@ import ConfirmModal from '../../limbo/modals/ConfirmModal';
 const fmtTime = (v) => (v ? new Date(v).toLocaleString() : '-');
 const kindLabel = (k) => k.replace(/[._-]/g, ' ');
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const HOURS = [...Array(24).keys()];
 
 const fmtMinutes = (m) => {
   const h = Math.floor(m / 60) % 24;
@@ -22,13 +23,13 @@ const HeatmapGrid = ({ data }) => {
     <div className="overflow-x-auto">
       <div className="inline-grid gap-[3px]" style={{ gridTemplateColumns: '2.2rem repeat(24, minmax(0.9rem, 1fr))' }}>
         <div />
-        {Array.from({ length: 24 }, (_, h) => (
+        {HOURS.map((h) => (
           <div key={h} className="text-[9px] text-gray-400 text-center">{h}</div>
         ))}
         {DAY_NAMES.map((d, di) => (
           <Fragment key={d}>
             <div className="text-[10px] text-gray-500 dark:text-gray-400 pr-1 text-right self-center">{d}</div>
-            {Array.from({ length: 24 }, (_, h) => {
+            {HOURS.map((h) => {
               const c = data.grid?.[di]?.[h] || 0;
               const a = c ? Math.max(0.12, c / peak) : 0.03;
               return (
@@ -57,6 +58,17 @@ export default function LearningAnalyticsPanel({ compact = false, view = 'analyt
   const [errorStats, setErrorStats] = useState([]);
   const [heatmap, setHeatmap] = useState(null);
   const [audit, setAudit] = useState([]);
+  const [progress, setProgress] = useState([]);
+  const [daily, setDaily] = useState([]);
+  const [mdlCross, setMdlCross] = useState(null);
+  const [tqItems, setTqItems] = useState([]);
+  const [tqTotal, setTqTotal] = useState(0);
+  const [tqStats, setTqStats] = useState(null);
+  const [tqRules, setTqRules] = useState([]);
+  const [tqStatus, setTqStatus] = useState('pending');
+  const [tqSource, setTqSource] = useState('all');
+  const [tqQ, setTqQ] = useState('');
+  const [tqSel, setTqSel] = useState(() => new Set());
   const [myPrefs, setMyPrefs] = useState({ optedOut: false });
   const [userInsights, setUserInsights] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -106,10 +118,60 @@ export default function LearningAnalyticsPanel({ compact = false, view = 'analyt
 
   useEffect(() => { load(); }, [load]);
 
+  // Training queue — unified review pipeline across all sources.
+  const loadTraining = useCallback(async () => {
+    try {
+      const params = { status: tqStatus, limit: 100 };
+      if (tqSource !== 'all') params.source = tqSource;
+      if (tqQ) params.q = tqQ;
+      const [queue, stats, rules] = await Promise.all([
+        api.get('/training/admin/queue', { params }),
+        api.get('/training/admin/stats'),
+        api.get('/training/admin/rules'),
+      ]);
+      setTqItems(queue.data.items || []);
+      setTqTotal(queue.data.total || 0);
+      setTqStats(stats.data);
+      setTqRules(rules.data || []);
+      setTqSel(new Set());
+    } catch { /* training endpoints may not exist on an older backend */ }
+  }, [tqStatus, tqSource, tqQ]);
+
+  const reviewItem = async (id, action) => {
+    await api.post(`/training/admin/queue/${id}/${action}`).catch(() => {});
+    loadTraining();
+  };
+
+  const reviewBulk = async (action) => {
+    if (!tqSel.size) return;
+    await api.post('/training/admin/queue/bulk', { ids: [...tqSel], action }).catch(() => {});
+    loadTraining();
+  };
+
+  const saveRule = async (source, patch) => {
+    const cur = tqRules.find((r) => r.source === source) || {};
+    await api.put(`/training/admin/rules/${source}`, {
+      autoApprove: patch.autoApprove ?? cur.auto_approve,
+      minConfidence: patch.minConfidence ?? cur.min_confidence,
+      maxPending: patch.maxPending ?? cur.max_pending,
+    }).then((r) => setTqRules((rs) => rs.map((x) => (x.source === source ? r.data : x)))).catch(() => {});
+  };
+
+  const harvestDeals = async () => {
+    await api.post('/training/admin/harvest/deals').catch(() => {});
+    loadTraining();
+  };
+
   // View-specific data — heatmap for analytics/cohort, audit+prefs for
   // controls, per-user learned profile for the users view.
   useEffect(() => {
-    if (view === 'analytics') {
+    if (view === 'digest') {
+      api.get('/learning/admin/progress', { params: { days } }).then((r) => setProgress(r.data || [])).catch(() => setProgress([]));
+      api.get('/learning/admin/daily', { params: { days: 14 } }).then((r) => setDaily(r.data || [])).catch(() => setDaily([]));
+      api.get('/learning/admin/mdl-cross', { params: { days } }).then((r) => setMdlCross(r.data)).catch(() => setMdlCross(null));
+    } else if (view === 'training') {
+      loadTraining();
+    } else if (view === 'analytics') {
       api.get('/learning/admin/heatmap', { params: { days, group: 'all', ...(userId ? { userId } : {}) } })
         .then((r) => setHeatmap(r.data)).catch(() => setHeatmap(null));
     } else if (view === 'cohort') {
@@ -119,7 +181,7 @@ export default function LearningAnalyticsPanel({ compact = false, view = 'analyt
       api.get('/learning/admin/audit').then((r) => setAudit(r.data || [])).catch(() => {});
       api.get('/learning/preferences').then((r) => setMyPrefs({ optedOut: r.data.optedOut })).catch(() => {});
     }
-  }, [view, days, userId]);
+  }, [view, days, userId, loadTraining]);
 
   useEffect(() => {
     if (view === 'users' && userId) {
@@ -188,6 +250,23 @@ export default function LearningAnalyticsPanel({ compact = false, view = 'analyt
       rows: userRollup.filter((u) => u.beta),
     };
   }, [summary, userRollup]);
+
+  // Feature adoption — % of tracked users who produce each event kind.
+  const featureAdoption = useMemo(() => {
+    const kindUsers = {};
+    const kindEvents = {};
+    summary.forEach((r) => {
+      kindEvents[r.kind] = (kindEvents[r.kind] || 0) + r.count;
+      const set = kindUsers[r.kind] || new Set();
+      set.add(r.userId);
+      kindUsers[r.kind] = set;
+    });
+    const total = totals.users || 1;
+    return Object.entries(kindEvents).map(([k, c]) => ({
+      kind: k, events: c, users: kindUsers[k].size,
+      adoption: Math.round((kindUsers[k].size / total) * 100),
+    })).sort((a, b) => b.users - a.users || b.events - a.events);
+  }, [summary, totals]);
 
   // Event kinds grouped by prefix for per-feature toggles.
   const kindGroups = useMemo(() => {
@@ -353,6 +432,165 @@ export default function LearningAnalyticsPanel({ compact = false, view = 'analyt
       </div>
       )}
 
+      {view === 'training' && (<>
+        {/* Pipeline health across all sources */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {(() => {
+            const pending = {};
+            const approved = {};
+            const auto = {};
+            (tqStats?.queue || []).forEach((r) => {
+              if (r.status === 'pending') pending[r.source] = (pending[r.source] || 0) + r.c;
+              if (r.status === 'approved') { approved[r.source] = (approved[r.source] || 0) + r.c; auto[r.source] = (auto[r.source] || 0) + r.auto_c; }
+            });
+            const reviewed = {};
+            (tqStats?.reviewedToday || []).forEach((r) => { reviewed[r.source] = r.c; });
+            const sources = [...new Set(tqRules.map((r) => r.source).concat(Object.keys(pending)))];
+            return sources.map((s) => (
+              <div key={s} className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-3">
+                <div className="text-xs font-bold uppercase text-gray-400">{s}</div>
+                <div className="text-2xl font-bold text-gray-900 dark:text-gray-100">{pending[s] || 0}</div>
+                <div className="text-[10px] text-gray-400">pending · {approved[s] || 0} approved ({auto[s] || 0} auto) · {reviewed[s] || 0} reviewed today</div>
+              </div>
+            ));
+          })()}
+          <div className="rounded-xl border border-violet-200 dark:border-violet-800 bg-violet-50 dark:bg-violet-900/20 p-3">
+            <div className="text-xs font-bold uppercase text-violet-400">price training</div>
+            <div className="text-2xl font-bold text-violet-700 dark:text-violet-300">{tqStats?.priceTrainingPending ?? '—'}</div>
+            <div className="text-[10px] text-violet-400">pending price reviews (existing pipeline)</div>
+          </div>
+        </div>
+
+        {/* Filters + harvest */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap gap-1">
+            {['all', 'deals', 'weekly_ad', 'mdl', 'price', 'learning'].map((s) => (
+              <button key={s} type="button" onClick={() => setTqSource(s)}
+                className={`px-2.5 py-1 rounded-full text-xs font-semibold transition ${tqSource === s ? 'bg-primary-600 text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>
+                {s === 'all' ? 'All sources' : s}
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-1 ml-auto">
+            {['pending', 'approved', 'rejected'].map((s) => (
+              <button key={s} type="button" onClick={() => setTqStatus(s)}
+                className={`px-2.5 py-1 rounded-full text-xs font-semibold transition ${tqStatus === s ? 'bg-emerald-600 text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>
+                {s}
+              </button>
+            ))}
+          </div>
+          <input value={tqQ} onChange={(e) => setTqQ(e.target.value)} placeholder="Search terms…"
+            className="px-3 py-1.5 rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm w-36" />
+          <button type="button" onClick={harvestDeals}
+            className="px-3 py-1.5 rounded-lg bg-amber-500 text-white text-xs font-bold hover:bg-amber-600 transition"
+            title="Pull store/product/category terms from deals & weekly ads into the queue">
+            Harvest deal terms
+          </button>
+          <button type="button" onClick={loadTraining} className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700" title="Refresh">
+            <RefreshCw size={14} />
+          </button>
+        </div>
+
+        {/* Bulk bar */}
+        {tqSel.size > 0 && (
+          <div className="flex items-center gap-3 rounded-lg bg-primary-50 dark:bg-primary-900/20 border border-primary-200 dark:border-primary-800 px-3 py-2">
+            <span className="text-sm font-semibold text-primary-700 dark:text-primary-300">{tqSel.size} selected</span>
+            <button type="button" onClick={() => reviewBulk('approve')} className="px-3 py-1 rounded-lg bg-emerald-500 text-white text-xs font-bold">Approve all</button>
+            <button type="button" onClick={() => reviewBulk('reject')} className="px-3 py-1 rounded-lg bg-red-500 text-white text-xs font-bold">Reject all</button>
+            <button type="button" onClick={() => setTqSel(new Set())} className="ml-auto text-xs text-gray-500 hover:text-gray-700">Clear</button>
+          </div>
+        )}
+
+        {/* Queue list */}
+        <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden">
+          <div className="px-4 py-2 border-b border-gray-200 dark:border-gray-700 flex items-center gap-3 text-xs font-bold uppercase text-gray-400">
+            <input type="checkbox"
+              checked={tqItems.length > 0 && tqItems.every((i) => tqSel.has(i.id))}
+              onChange={(e) => setTqSel(e.target.checked ? new Set(tqItems.map((i) => i.id)) : new Set())} />
+            <span className="flex-1">Term</span>
+            <span>Confidence</span>
+            <span className="w-28 text-right">{tqTotal} total</span>
+          </div>
+          <div className="max-h-80 overflow-y-auto scrollbar-3d">
+            {tqItems.map((item) => {
+              const p = item.payload || {};
+              return (
+                <div key={item.id} className="flex items-center gap-3 px-4 py-2 border-b border-gray-100 dark:border-gray-700/60 text-sm">
+                  {tqStatus === 'pending' && (
+                    <input type="checkbox" checked={tqSel.has(item.id)}
+                      onChange={(e) => {
+                        const next = new Set(tqSel);
+                        if (e.target.checked) next.add(item.id); else next.delete(item.id);
+                        setTqSel(next);
+                      }} />
+                  )}
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 font-bold w-16 text-center shrink-0">{item.source}</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300 font-bold shrink-0">{p.kind}</span>
+                  <div className="flex-1 min-w-0">
+                    <div className="font-medium truncate text-gray-800 dark:text-gray-200">{p.term}</div>
+                    <div className="text-[10px] text-gray-400 truncate">
+                      {item.suggested_by_name ? `by ${item.suggested_by_name} · ` : ''}
+                      {p.context && Object.keys(p.context).length > 0 ? Object.entries(p.context).map(([k, v]) => `${k}:${v}`).join(' ') : ''}
+                      {item.auto_approved ? ' · auto-approved' : ''}
+                    </div>
+                  </div>
+                  <div className="w-16 shrink-0">
+                    <div className="h-1.5 rounded-full bg-gray-100 dark:bg-gray-700 overflow-hidden">
+                      <div className={`h-full rounded-full ${item.confidence >= 0.7 ? 'bg-emerald-500' : item.confidence >= 0.5 ? 'bg-amber-500' : 'bg-gray-400'}`}
+                        style={{ width: `${Math.round(item.confidence * 100)}%` }} />
+                    </div>
+                    <div className="text-[9px] text-gray-400 text-center">{Math.round(item.confidence * 100)}%</div>
+                  </div>
+                  {tqStatus === 'pending' ? (
+                    <div className="flex gap-1 shrink-0">
+                      <button type="button" onClick={() => reviewItem(item.id, 'approve')}
+                        className="px-2 py-1 rounded-lg bg-emerald-500 text-white text-xs font-bold hover:bg-emerald-600">✓</button>
+                      <button type="button" onClick={() => reviewItem(item.id, 'reject')}
+                        className="px-2 py-1 rounded-lg bg-red-500 text-white text-xs font-bold hover:bg-red-600">✗</button>
+                    </div>
+                  ) : (
+                    <span className="text-[10px] text-gray-400 shrink-0 w-16 text-right">
+                      {item.reviewed_by_name || (item.auto_approved ? 'auto' : '—')}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+            {!tqItems.length && <div className="p-8 text-center text-sm text-gray-400">Queue is empty — nothing pending review.</div>}
+          </div>
+        </div>
+
+        {/* Per-source offload rules */}
+        <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden">
+          <div className="px-4 py-2.5 border-b border-gray-200 dark:border-gray-700 font-semibold text-sm">
+            Offload rules — auto-approve high-confidence items so you don't drown in reviews
+          </div>
+          {tqRules.map((r) => (
+            <div key={r.source} className="flex flex-wrap items-center gap-3 px-4 py-2 border-b border-gray-100 dark:border-gray-700/60 text-sm">
+              <span className="w-20 font-semibold text-gray-700 dark:text-gray-300">{r.source}</span>
+              <label className="flex items-center gap-1.5 text-xs text-gray-500">
+                <input type="checkbox" checked={r.auto_approve} onChange={(e) => saveRule(r.source, { autoApprove: e.target.checked })} />
+                auto-approve
+              </label>
+              <label className="flex items-center gap-1.5 text-xs text-gray-500">
+                ≥ confidence
+                <select value={r.min_confidence} onChange={(e) => saveRule(r.source, { minConfidence: Number(e.target.value) })}
+                  className="px-1.5 py-0.5 rounded border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-xs">
+                  {[0.95, 0.9, 0.8, 0.7].map((c) => <option key={c} value={c}>{Math.round(c * 100)}%</option>)}
+                </select>
+              </label>
+              <label className="flex items-center gap-1.5 text-xs text-gray-500">
+                max pending
+                <select value={r.max_pending} onChange={(e) => saveRule(r.source, { maxPending: Number(e.target.value) })}
+                  className="px-1.5 py-0.5 rounded border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-xs">
+                  {[100, 250, 500, 1000, 2500].map((n) => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </label>
+            </div>
+          ))}
+        </div>
+      </>)}
+
       {view === 'controls' && (<>
         <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 space-y-4">
           <div className="font-semibold text-gray-900 dark:text-gray-100">Tracking controls</div>
@@ -440,6 +678,109 @@ export default function LearningAnalyticsPanel({ compact = false, view = 'analyt
             {!audit.length && <div className="p-6 text-center text-sm text-gray-400">No admin actions recorded yet.</div>}
           </div>
         </div>
+      </>)}
+
+      {view === 'digest' && (<>
+        {/* What the data unlocks — readiness per purpose */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+          {progress.map((p) => {
+            const meta = {
+              ready: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300',
+              warming: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300',
+              collecting: 'bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400',
+            }[p.status] || '';
+            const bar = { ready: 'bg-emerald-500', warming: 'bg-amber-500', collecting: 'bg-primary-400' }[p.status];
+            return (
+              <div key={p.id} className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-3.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="font-semibold text-sm text-gray-900 dark:text-gray-100">{p.label}</div>
+                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase shrink-0 ${meta}`}>{p.status}</span>
+                </div>
+                <div className="mt-1.5 text-[11px] text-gray-500 dark:text-gray-400 leading-snug min-h-[2.6em]">{p.unlock}</div>
+                <div className="mt-2 h-1.5 rounded-full bg-gray-100 dark:bg-gray-700 overflow-hidden">
+                  <div className={`h-full rounded-full transition-all ${bar}`} style={{ width: `${p.pct}%` }} />
+                </div>
+                <div className="mt-1 text-[10px] text-gray-400">{p.pct}% · {p.usersReady} user{p.usersReady === 1 ? '' : 's'} ready · {p.eventsSoFar} events</div>
+              </div>
+            );
+          })}
+          {!progress.length && <div className="col-span-full p-6 text-center text-sm text-gray-400">Loading unlock progress…</div>}
+        </div>
+
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+          {/* Daily activity trend */}
+          <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4">
+            <div className="font-semibold text-gray-900 dark:text-gray-100 mb-3">Daily activity — last 14 days</div>
+            <div className="flex items-end gap-1 h-28">
+              {daily.map((d) => {
+                const max = Math.max(...daily.map((x) => x.events), 1);
+                return (
+                  <div key={d.day} className="flex-1 flex flex-col items-center gap-1" title={`${d.day}: ${d.events} events, ${d.users} users`}>
+                    <div className="w-full rounded-t bg-primary-500/80" style={{ height: `${Math.max(4, (d.events / max) * 100)}%` }} />
+                    <span className="text-[8px] text-gray-400">{String(d.day).slice(5)}</span>
+                  </div>
+                );
+              })}
+              {!daily.length && <div className="text-sm text-gray-400">No daily data yet.</div>}
+            </div>
+          </div>
+
+          {/* Feature adoption — what people actually use */}
+          <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4">
+            <div className="font-semibold text-gray-900 dark:text-gray-100 mb-3">Feature adoption</div>
+            <div className="space-y-1.5 max-h-40 overflow-y-auto scrollbar-3d">
+              {featureAdoption.slice(0, 10).map((f) => (
+                <div key={f.kind} className="flex items-center gap-3 text-sm">
+                  <span className="w-36 truncate text-gray-700 dark:text-gray-300" title={f.kind}>{f.kind}</span>
+                  <div className="flex-1 h-2 rounded-full bg-gray-100 dark:bg-gray-700 overflow-hidden">
+                    <div className="h-full rounded-full bg-primary-500" style={{ width: `${f.adoption}%` }} />
+                  </div>
+                  <span className="text-xs text-gray-500 w-16 text-right">{f.adoption}% · {f.users}u</span>
+                </div>
+              ))}
+              {!featureAdoption.length && <div className="text-sm text-gray-400">No adoption data yet.</div>}
+            </div>
+          </div>
+        </div>
+
+        {/* MDL cross-integration */}
+        {mdlCross && (
+          <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden">
+            <div className="px-4 py-3 border-b border-gray-200 dark:border-gray-700 font-semibold flex items-center justify-between">
+              <span>MDL ↔ Learning cross-integration</span>
+              <span className="text-xs font-normal text-gray-400">
+                {mdlCross.totals?.pending || 0} pending · {mdlCross.totals?.approved || 0} approved · {mdlCross.totals?.total_uses || 0} term uses
+              </span>
+            </div>
+            <div className="grid grid-cols-1 xl:grid-cols-2">
+              <div className="max-h-64 overflow-y-auto scrollbar-3d">
+                {(mdlCross.users || []).map((u) => (
+                  <div key={u.id} className="flex items-center gap-3 px-4 py-2 border-b border-gray-100 dark:border-gray-700/60 text-sm">
+                    <div className="w-28 min-w-0">
+                      <div className="font-medium truncate text-gray-800 dark:text-gray-200">{u.username}</div>
+                      <div className="flex gap-1">{badge(u)}</div>
+                    </div>
+                    <span className="text-xs text-gray-500 flex-1">{u.events} app events</span>
+                    <span className="text-xs text-violet-600 dark:text-violet-300 font-semibold" title="Terms they taught MDL / approved">{u.terms_taught} terms · {u.terms_approved} ok</span>
+                    <span className="text-xs text-emerald-600 dark:text-emerald-300 font-semibold" title="Times their learned terms got used">{u.term_uses} uses</span>
+                  </div>
+                ))}
+                {!(mdlCross.users || []).length && <div className="p-6 text-center text-sm text-gray-400">No MDL contributors yet.</div>}
+              </div>
+              <div className="border-l border-gray-100 dark:border-gray-700/60 max-h-64 overflow-y-auto scrollbar-3d">
+                <div className="px-4 py-2 text-xs font-bold uppercase text-gray-400">Most-used learned terms</div>
+                {(mdlCross.topTerms || []).map((t) => (
+                  <div key={`${t.kind}-${t.term}`} className="flex items-center gap-2 px-4 py-1.5 text-sm">
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300 font-bold">{t.kind}</span>
+                    <span className="flex-1 truncate text-gray-700 dark:text-gray-300">{t.term}</span>
+                    <span className={`text-[10px] font-bold ${t.status === 'approved' ? 'text-emerald-500' : t.status === 'pending' ? 'text-amber-500' : 'text-red-400'}`}>{t.status}</span>
+                    <span className="font-bold text-primary-600">×{t.usage_count}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
       </>)}
 
       {view === 'users' && (<>

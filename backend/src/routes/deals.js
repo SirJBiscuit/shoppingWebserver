@@ -181,4 +181,109 @@ router.get('/lists/:listId/deal-matches', async (req, res) => {
   }
 });
 
+// ============================================================================
+// Weekly ads + learning-personalized ranking
+// Region/state prefs pick which stores' weekly ads apply; deal.view learning
+// events teach which stores/categories each user actually looks at.
+// ============================================================================
+
+const dealPrefs = async (userId) => {
+  try {
+    const r = await db.query('SELECT region, state, city, store_ids FROM user_deals_prefs WHERE user_id = $1', [userId]);
+    return r.rows[0] || {};
+  } catch { return {}; }
+};
+
+// Categories/stores a user views most in deal screens — from learning events.
+const dealViewBoosts = async (userId) => {
+  try {
+    const r = await db.query(
+      `SELECT data->>'category' AS category, data->>'storeId' AS store_id, COUNT(*)::int AS n
+       FROM user_learning_events WHERE user_id = $1 AND kind = 'deal.view'
+       GROUP BY 1, 2`,
+      [userId]
+    );
+    const cats = {}; const stores = {};
+    r.rows.forEach((row) => {
+      if (row.category) cats[row.category] = (cats[row.category] || 0) + row.n;
+      if (row.store_id) stores[row.store_id] = (stores[row.store_id] || 0) + row.n;
+    });
+    return { cats, stores };
+  } catch { return { cats: {}, stores: {} }; }
+};
+
+// GET/PUT /api/deals/preferences — region/state/city + followed stores
+router.get('/preferences', async (req, res) => {
+  res.json(await dealPrefs(req.user.userId || req.user.id));
+});
+
+router.put('/preferences', async (req, res) => {
+  try {
+    const region = String(req.body?.region || '').slice(0, 20) || null;
+    const state = String(req.body?.state || '').slice(0, 50) || null;
+    const city = String(req.body?.city || '').slice(0, 100) || null;
+    const storeIds = (Array.isArray(req.body?.storeIds) ? req.body.storeIds : [])
+      .map((n) => parseInt(n, 10)).filter(Number.isInteger).slice(0, 50);
+    await db.query(
+      `INSERT INTO user_deals_prefs (user_id, region, state, city, store_ids, updated_at)
+       VALUES ($1, $2, $3, $4, $5, NOW())
+       ON CONFLICT (user_id) DO UPDATE SET region = $2, state = $3, city = $4, store_ids = $5, updated_at = NOW()`,
+      [req.user.userId || req.user.id, region, state, city, storeIds]
+    );
+    res.json({ region, state, city, storeIds });
+  } catch {
+    res.status(500).json({ error: 'Failed to save deal preferences' });
+  }
+});
+
+// GET /api/deals/weekly-ads — this week's ad flyers for the user's region
+router.get('/weekly-ads', async (req, res) => {
+  try {
+    const prefs = await dealPrefs(req.user.userId || req.user.id);
+    const result = await db.query(
+      `SELECT f.*, sl.name AS store_name, sl.city, sl.state, sl.chain,
+              (SELECT COUNT(*) FROM store_deals sd
+               WHERE sd.store_id = sl.id AND sd.valid_until > NOW())::int AS live_deals
+       FROM store_flyers f JOIN store_locations sl ON sl.id = f.store_id
+       WHERE f.week_start <= CURRENT_DATE AND f.week_end >= CURRENT_DATE
+         AND ($1::text IS NULL OR sl.state = $1)
+         AND ($2::text IS NULL OR sl.city = $2)
+       ORDER BY sl.state, sl.name`,
+      [prefs.state || null, prefs.city || null]
+    );
+    res.json({ flyers: result.rows, prefs });
+  } catch {
+    res.status(500).json({ error: 'Failed to load weekly ads' });
+  }
+});
+
+// GET /api/deals/for-you — personalized deals: region stores + followed
+// stores first, then boosted by learned view history, then savings.
+router.get('/for-you', async (req, res) => {
+  try {
+    const userId = req.user.userId || req.user.id;
+    const [prefs, boosts] = await Promise.all([dealPrefs(userId), dealViewBoosts(userId)]);
+    const followed = new Set((prefs.store_ids || []).map(Number));
+    const result = await db.query(
+      `SELECT sd.*, sl.name AS store_name, sl.city, sl.state, sl.chain
+       FROM store_deals sd JOIN store_locations sl ON sl.id = sd.store_id
+       WHERE sd.valid_until > NOW()
+         AND ($1::text IS NULL OR sl.state = $1)
+       ORDER BY sd.savings DESC NULLS LAST LIMIT 300`,
+      [prefs.state || null]
+    );
+    const deals = result.rows.map((d) => ({
+      ...d,
+      score: (followed.has(d.store_id) ? 100 : 0)
+        + (boosts.stores[d.store_id] || 0) * 10
+        + (boosts.cats[d.category] || 0) * 5
+        + parseFloat(d.savings || 0),
+      learned: (boosts.stores[d.store_id] || 0) + (boosts.cats[d.category] || 0) > 0,
+    })).sort((a, b) => b.score - a.score).slice(0, 150);
+    res.json({ deals, prefs, learnedBoost: Object.keys(boosts.cats).length + Object.keys(boosts.stores).length > 0 });
+  } catch {
+    res.status(500).json({ error: 'Failed to load personalized deals' });
+  }
+});
+
 module.exports = router;

@@ -65,11 +65,54 @@ const localParts = (createdAt, tz) => {
   }
 };
 
+// ---- Ingestion hardening — learning must never degrade the app -----------
+// Per-user sliding-window limit: bursts beyond this shed passive kinds first,
+// then drop entirely. Global limit protects the DB when many beta testers are
+// online. Retention sweeps are throttled to ~hourly per user instead of
+// running a DELETE on every single event POST.
+const PASSIVE_KINDS = new Set(['app.active', 'session.start', 'session.end', 'app.page']);
+const PER_USER_PER_MIN = 240;
+const GLOBAL_PER_MIN = 20000;
+const MAX_PAYLOAD_BYTES = 2048;
+const userWindow = new Map();   // userId -> { count, resetAt }
+let globalWindow = { count: 0, resetAt: 0 };
+const retentionAt = new Map();  // userId -> last sweep timestamp
+
+const windowHit = (map, key, limit) => {
+  const now = Date.now();
+  const b = map.get(key) || { count: 0, resetAt: now + 60000 };
+  if (now > b.resetAt) { b.count = 0; b.resetAt = now + 60000; }
+  b.count += 1;
+  map.set(key, b);
+  return b.count;
+};
+
+// Prune limiter maps periodically so they can't grow unbounded.
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of userWindow) if (now > v.resetAt + 60000) userWindow.delete(k);
+  for (const [k, v] of retentionAt) if (now > v + 86400000) retentionAt.delete(k);
+}, 300000).unref();
+
+const capPayload = (data) => {
+  if (typeof data !== 'object' || data === null) return {};
+  const s = JSON.stringify(data);
+  return s.length > MAX_PAYLOAD_BYTES ? { _truncated: true } : data;
+};
+
 // POST /api/learning/events — append a batch of events
 router.post('/events', async (req, res) => {
   try {
     const settings = await loadSettings();
     if (!settings.enabled) return res.json({ stored: 0, disabled: true });
+
+    // Rate limits before any heavier work.
+    const userHits = windowHit(userWindow, req.user.id, PER_USER_PER_MIN);
+    const globalHits = windowHit(globalWindow, 'g', GLOBAL_PER_MIN);
+    if (userHits > PER_USER_PER_MIN * 2 || globalHits > GLOBAL_PER_MIN * 2) {
+      return res.json({ stored: 0, limited: true });
+    }
+    const shedPassive = userHits > PER_USER_PER_MIN || globalHits > GLOBAL_PER_MIN;
 
     // Per-user opt-out + per-group tracking gates + deterministic sampling.
     const u = await db.query(
@@ -90,11 +133,12 @@ router.post('/events', async (req, res) => {
     const list = Array.isArray(req.body?.events) ? req.body.events.slice(0, 50) : [];
     const tz = typeof req.body?.tz === 'string' ? req.body.tz.slice(0, 64) : null;
     const rows = list
-      .filter((e) => KIND_RE.test(String(e?.kind || '')) && !disabled.has(e.kind))
+      .filter((e) => KIND_RE.test(String(e?.kind || '')) && !disabled.has(e.kind)
+        && !(shedPassive && PASSIVE_KINDS.has(e.kind)))
       .map((e) => [
         req.user.id,
         e.kind,
-        JSON.stringify(settings.collect_payloads !== false && typeof e.data === 'object' && e.data !== null ? e.data : {}),
+        JSON.stringify(settings.collect_payloads !== false ? capPayload(e.data) : {}),
         tz,
       ]);
     if (!rows.length) return res.json({ stored: 0 });
@@ -104,11 +148,15 @@ router.post('/events', async (req, res) => {
        SELECT * FROM UNNEST($1::int[], $2::text[], $3::jsonb[], $4::text[])`,
       [rows.map((r) => r[0]), rows.map((r) => r[1]), rows.map((r) => r[2]), rows.map((r) => r[3])]
     );
-    await db.query(
-      "DELETE FROM user_learning_events WHERE user_id = $1 AND created_at < NOW() - ($2::int * INTERVAL '1 day')",
-      [req.user.id, Math.min(Math.max(Number(settings.retention_days) || 90, 1), 365)]
-    );
-    res.json({ stored: rows.length });
+    // Retention sweep throttled to ~hourly per user, not per request.
+    if (Date.now() - (retentionAt.get(req.user.id) || 0) > 3600000) {
+      retentionAt.set(req.user.id, Date.now());
+      await db.query(
+        "DELETE FROM user_learning_events WHERE user_id = $1 AND created_at < NOW() - ($2::int * INTERVAL '1 day')",
+        [req.user.id, Math.min(Math.max(Number(settings.retention_days) || 90, 1), 365)]
+      );
+    }
+    res.json({ stored: rows.length, shed: shedPassive || undefined });
   } catch (error) {
     console.error('Learning event store failed:', error);
     res.status(500).json({ error: 'Failed to store events' });
@@ -456,15 +504,15 @@ router.get('/admin/heatmap', isAdmin, async (req, res) => {
        LIMIT 20000`,
       [days, group, Number.isInteger(userId) && userId > 0 ? userId : null]
     );
-    const grid = Array.from({ length: 7 }, () => Array(24).fill(0));
-    let peak = 0;
+    const counts = new Map();
     for (const row of result.rows) {
       const part = localParts(row.created_at, row.client_tz);
-      const d = Number(part.day); const h = Number(part.hour);
-      grid[d][h] += 1;
-      if (grid[d][h] > peak) peak = grid[d][h];
+      const key = `${Number(part.day)}-${Number(part.hour)}`;
+      counts.set(key, (counts.get(key) || 0) + 1);
     }
-    res.json({ grid, peak, events: result.rows.length });
+    const grid = Array.from({ length: 7 }, (_, d) =>
+      Array.from({ length: 24 }, (_, h) => counts.get(`${d}-${h}`) || 0));
+    res.json({ grid, peak: Math.max(0, ...counts.values()), events: result.rows.length });
   } catch (error) {
     console.error('Admin heatmap failed:', error);
     res.status(500).json({ error: 'Failed to load heatmap' });
@@ -482,6 +530,179 @@ router.get('/admin/audit', isAdmin, async (_req, res) => {
     res.json(result.rows);
   } catch {
     res.status(500).json({ error: 'Failed to load audit log' });
+  }
+});
+
+// GET /api/learning/admin/daily?days=14 — per-day activity trend
+router.get('/admin/daily', isAdmin, async (req, res) => {
+  try {
+    const days = Math.min(Math.max(parseInt(req.query.days, 10) || 14, 1), 90);
+    const result = await db.query(
+      `SELECT created_at::date AS day, COUNT(*)::int AS events,
+              COUNT(DISTINCT user_id)::int AS users
+       FROM user_learning_events
+       WHERE created_at >= NOW() - ($1::int * INTERVAL '1 day')
+       GROUP BY day ORDER BY day`,
+      [days]
+    );
+    res.json(result.rows);
+  } catch (error) {
+    console.error('Admin daily trend failed:', error);
+    res.status(500).json({ error: 'Failed to load daily trend' });
+  }
+});
+
+// GET /api/learning/admin/progress — what each data area will unlock and how
+// close we are. Each purpose declares its threshold; status is
+// collecting → warming → ready.
+const PURPOSES = [
+  {
+    id: 'active-window', label: 'Learned daily schedule', kind: 'app.active',
+    minEventsPerUser: 15, minDays: 3, minUsers: 1,
+    unlock: 'World Time auto-fills your awake window; ntfy sends at times you\'re actually around.',
+  },
+  {
+    id: 'session-rhythm', label: 'Session rhythm', kind: 'session.start',
+    minEventsPerUser: 8, minDays: 3, minUsers: 1,
+    unlock: 'Session-length patterns — digest timing, "welcome back" summaries, streak detection.',
+  },
+  {
+    id: 'feature-map', label: 'Feature adoption map', kind: 'app.page',
+    minEventsPerUser: 15, minDays: 2, minUsers: 1,
+    unlock: 'Re-order navigation by what users actually open; surface hidden features users miss.',
+  },
+  {
+    id: 'widget-tuning', label: 'Widget personalization', kind: 'widget.use',
+    minEventsPerUser: 6, minDays: 2, minUsers: 1,
+    unlock: 'Auto-order dashboard widgets by usage; suggest widgets the user never opened.',
+  },
+  {
+    id: 'error-watch', label: 'Error correlation', kind: 'api.error',
+    minEvents: 5, global: true,
+    unlock: 'Bug reports pre-filled with the exact action that caused each API failure.',
+  },
+  {
+    id: 'beta-cohort', label: 'Beta cohort analytics', kind: '*',
+    minBetaUsers: 3,
+    unlock: 'Release-impact comparisons — did the new feature actually get used after deploy?',
+  },
+  {
+    id: 'search-tuning', label: 'Search & MDL tuning', kind: 'search.query',
+    minEventsPerUser: 5, minUsers: 1,
+    unlock: 'Search suggestions ranked by real queries; feeds MDL which terms need learning.',
+  },
+  {
+    id: 'weekly-deals', label: 'Weekly ads personalization', kind: 'deal.view',
+    minEventsPerUser: 5, minUsers: 1,
+    unlock: 'Rank local weekly-ads by the stores/categories each user actually looks at.',
+  },
+];
+
+router.get('/admin/progress', isAdmin, async (req, res) => {
+  try {
+    const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 365);
+    const [kindAgg, perUser, betaUsers] = await Promise.all([
+      db.query(
+        `SELECT kind, COUNT(*)::int AS events, COUNT(DISTINCT user_id)::int AS users
+         FROM user_learning_events WHERE created_at >= NOW() - ($1::int * INTERVAL '1 day')
+         GROUP BY kind`,
+        [days]
+      ),
+      db.query(
+        `SELECT user_id, COUNT(*)::int AS events,
+                COUNT(DISTINCT created_at::date)::int AS days_active
+         FROM user_learning_events WHERE created_at >= NOW() - ($1::int * INTERVAL '1 day')
+         GROUP BY user_id`,
+        [days]
+      ),
+      db.query(
+        `SELECT e.user_id, COUNT(*)::int AS events
+         FROM user_learning_events e JOIN users u ON u.id = e.user_id
+         WHERE u.is_beta_tester AND e.created_at >= NOW() - ($1::int * INTERVAL '1 day')
+         GROUP BY e.user_id`,
+        [days]
+      ),
+    ]);
+    const byKind = Object.fromEntries(kindAgg.rows.map((r) => [r.kind, r]));
+    const userRows = perUser.rows;
+    // Per-kind per-user counts for thresholds that need them.
+    const perUserKind = await db.query(
+      `SELECT user_id, kind, COUNT(*)::int AS events,
+              COUNT(DISTINCT created_at::date)::int AS days_active
+       FROM user_learning_events WHERE created_at >= NOW() - ($1::int * INTERVAL '1 day')
+       GROUP BY user_id, kind`,
+      [days]
+    );
+
+    const out = PURPOSES.map((p) => {
+      let usersReady = 0;
+      let eventsSoFar = 0;
+      const totalUsers = userRows.length;
+      if (p.global) {
+        eventsSoFar = byKind[p.kind]?.events || 0;
+        const pct = Math.min(100, Math.round((eventsSoFar / (p.minEvents || 1)) * 100));
+        const status = pct >= 100 ? 'ready' : pct >= 40 ? 'warming' : 'collecting';
+        return { ...p, pct, status, usersReady, eventsSoFar, totalUsers };
+      }
+      if (p.id === 'beta-cohort') {
+        usersReady = betaUsers.rows.length;
+        eventsSoFar = betaUsers.rows.reduce((n, r) => n + r.events, 0);
+        const pct = Math.min(100, Math.round((usersReady / (p.minBetaUsers || 1)) * 100));
+        return { ...p, pct, status: pct >= 100 ? 'ready' : pct >= 40 ? 'warming' : 'collecting', usersReady, eventsSoFar, totalUsers };
+      }
+      const kindRows = perUserKind.rows.filter((r) => r.kind === p.kind);
+      eventsSoFar = kindRows.reduce((n, r) => n + r.events, 0);
+      usersReady = kindRows.filter((r) =>
+        r.events >= (p.minEventsPerUser || 1) && r.days_active >= (p.minDays || 1)
+      ).length;
+      const target = Math.max(p.minUsers || 1, 1);
+      const pct = Math.min(100, Math.round((usersReady / target) * 100));
+      return { ...p, pct, status: pct >= 100 ? 'ready' : pct >= 40 ? 'warming' : 'collecting', usersReady, eventsSoFar, totalUsers };
+    });
+    res.json(out);
+  } catch (error) {
+    console.error('Admin progress failed:', error);
+    res.status(500).json({ error: 'Failed to load progress' });
+  }
+});
+
+// GET /api/learning/admin/mdl-cross — usage-learning ↔ MDL vocabulary
+// correlation: who teaches MDL, how adopted their terms are, global stats.
+router.get('/admin/mdl-cross', isAdmin, async (req, res) => {
+  try {
+    const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 365);
+    const [users, topTerms, totals] = await Promise.all([
+      db.query(
+        `SELECT u.id, u.username, u.is_beta_tester, u.is_admin,
+                COUNT(DISTINCT e.id)::int AS events,
+                (SELECT COUNT(*) FROM mdl_custom_terms t WHERE t.created_by = u.id)::int AS terms_taught,
+                (SELECT COUNT(*) FROM mdl_custom_terms t WHERE t.created_by = u.id AND t.status = 'approved')::int AS terms_approved,
+                (SELECT COALESCE(SUM(usage_count), 0) FROM mdl_custom_terms t WHERE t.created_by = u.id)::int AS term_uses
+         FROM users u
+         LEFT JOIN user_learning_events e ON e.user_id = u.id
+           AND e.created_at >= NOW() - ($1::int * INTERVAL '1 day')
+         GROUP BY u.id, u.username, u.is_beta_tester, u.is_admin
+         HAVING COUNT(DISTINCT e.id) > 0
+            OR EXISTS (SELECT 1 FROM mdl_custom_terms t WHERE t.created_by = u.id)
+         ORDER BY events DESC LIMIT 50`,
+        [days]
+      ),
+      db.query(
+        `SELECT kind, term, status, usage_count, last_seen_at
+         FROM mdl_custom_terms ORDER BY usage_count DESC LIMIT 12`
+      ),
+      db.query(
+        `SELECT COUNT(*) FILTER (WHERE status = 'pending')::int AS pending,
+                COUNT(*) FILTER (WHERE status = 'approved')::int AS approved,
+                COUNT(*) FILTER (WHERE status = 'rejected')::int AS rejected,
+                COALESCE(SUM(usage_count), 0)::int AS total_uses
+         FROM mdl_custom_terms`
+      ),
+    ]);
+    res.json({ users: users.rows, topTerms: topTerms.rows, totals: totals.rows[0] });
+  } catch (error) {
+    console.error('Admin MDL cross failed:', error);
+    res.status(500).json({ error: 'Failed to load MDL correlation' });
   }
 });
 

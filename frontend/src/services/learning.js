@@ -18,6 +18,7 @@ let queue = [];
 try { queue = JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]'); } catch { queue = []; }
 let flushTimer = null;
 let started = false;
+let sessionStart = 0;
 
 const persist = () => {
   try { localStorage.setItem(QUEUE_KEY, JSON.stringify(queue.slice(-100))); } catch { /* private mode */ }
@@ -68,11 +69,19 @@ export const startLearning = () => {
   if (started) return;
   started = true;
   onApiError((info) => track('api.error', info));
+  sessionStart = Date.now();
+  track('session.start');
   heartbeat();
   setInterval(heartbeat, 60000);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') flush();
-    else heartbeat();
+    if (document.visibilityState === 'hidden') {
+      if (sessionStart) track('session.end', { durMin: Math.round((Date.now() - sessionStart) / 60000) });
+      flush();
+    } else {
+      sessionStart = Date.now();
+      track('session.start');
+      heartbeat();
+    }
   });
   window.addEventListener('beforeunload', () => { flush(); });
 };
@@ -84,13 +93,14 @@ export const activeWindowFromHours = (hours) => {
   const counts = Array.from({ length: 24 }, (_, h) => hours[String(h)] || 0);
   const peak = Math.max(...counts);
   if (peak < 3) return null;
-  const on = counts.map((c) => c >= Math.max(2, peak * 0.2));
-  if (on.every(Boolean)) return { from: 0, to: 1440 };
+  const on = new Set();
+  counts.forEach((c, h) => { if (c >= Math.max(2, peak * 0.2)) on.add(h); });
+  if (on.size === 24) return { from: 0, to: 1440 };
   let best = null;
   for (let start = 0; start < 24; start += 1) {
-    if (!on[start] || on[(start + 23) % 24]) continue;
+    if (!on.has(start) || on.has((start + 23) % 24)) continue;
     let end = start;
-    while (on[(end + 1) % 24] && end !== (start + 23) % 24) end = (end + 1) % 24;
+    while (on.has((end + 1) % 24) && end !== (start + 23) % 24) end = (end + 1) % 24;
     const len = (end - start + 25) % 24 || 24;
     if (!best || len > best.len) best = { start, end, len };
   }

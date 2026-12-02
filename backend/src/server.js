@@ -178,6 +178,7 @@ app.get('/api/health', (req, res) => {
 });
 
 app.use('/api/learning', require('./routes/learning'));
+app.use('/api/training', require('./routes/training'));
 
 // Unknown /api path — counts toward the scan ban (bots probing random
 // endpoints rack up failures fast; one legit typo won't).
