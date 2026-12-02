@@ -5,7 +5,7 @@ import {
   ShoppingCart, ChefHat, Package, Calendar, BarChart3,
   Settings, Shield, History, Search, Share2,
   Menu, X, Bell, Moon, Sun, Crown, Store, Sparkles, Home, GraduationCap,
-  Book, DollarSign, Star, Users, Folder, Database, StickyNote, Flame, FlaskConical,
+  Book, DollarSign, Star, Users, Database, StickyNote, Flame, FlaskConical,
   PanelLeftClose, PanelLeftOpen
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -216,70 +216,24 @@ const Sidebar = ({ onAction }) => {
 
   // Build settings items dynamically
   const settingsItems = [
-    { action: 'stores', icon: Store, label: 'Manage Stores', color: 'text-blue-600', feature: 'store_management' },
     { path: '/stats', icon: BarChart3, label: 'Stats', color: 'text-pink-600', feature: 'statistics' },
     { path: '/settings', icon: Settings, label: 'Settings', color: 'text-gray-600' },
   ];
-  
-  // Add admin panel for admin users
+
+  // One Admin entry — opens the admin rail tray. Every old sidebar entry
+  // (beta dashboard, training, products, storage) lives in the rail now.
   const isUserAdmin = user?.is_admin === true || user?.isAdmin === true;
-  console.log('Is user admin?', isUserAdmin, 'User object:', user);
-  
+
   if (isUserAdmin) {
-    console.log('✅ Adding admin button to sidebar');
-    settingsItems.push({ 
-      path: '/admin', 
-      icon: Shield, 
-      label: 'Admin', 
+    settingsItems.push({
+      icon: Shield,
+      label: 'Admin',
       color: 'text-orange-600',
       isAdmin: true, // Special flag to bypass feature filtering
-      adminSpecial: true // Flag for special orange styling
+      adminSpecial: true, // Flag for special orange styling
+      onClick: () => window.dispatchEvent(new CustomEvent('beta:openTray')),
     });
-    settingsItems.push({ 
-      path: '/admin/beta', 
-      icon: Sparkles, 
-      label: 'Beta Dashboard', 
-      color: 'text-blue-600',
-      isAdmin: true,
-      adminSpecial: true
-    });
-    settingsItems.push({ 
-      path: '/admin/training', 
-      icon: GraduationCap, 
-      label: 'Training System', 
-      color: 'text-purple-600',
-      isAdmin: true,
-      adminSpecial: true
-    });
-    settingsItems.push({ 
-      path: '/admin/products', 
-      icon: Database, 
-      label: 'MDL Products', 
-      color: 'text-teal-600',
-      isAdmin: true,
-      mdlSpecial: true // Distinct teal styling separate from other admin buttons
-    });
-    settingsItems.push({ 
-      path: '/admin', 
-      icon: Folder, 
-      label: 'Storage Management', 
-      color: 'text-green-600',
-      isAdmin: true,
-      adminSpecial: true,
-      onClick: () => {
-        navigate('/admin');
-        // Set the active tab to storage after navigation
-        setTimeout(() => {
-          const event = new CustomEvent('setAdminTab', { detail: 'storage' });
-          window.dispatchEvent(event);
-        }, 100);
-      }
-    });
-  } else {
-    console.log('❌ User is not admin, skipping admin button');
   }
-  
-  console.log('Final settings items:', settingsItems.map(i => i.label));
 
   const isActive = (path) => location.pathname === path;
 

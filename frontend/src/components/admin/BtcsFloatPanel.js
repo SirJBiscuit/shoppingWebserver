@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Award, X, Minus, Users } from 'lucide-react';
+import PanelSwitcher from './PanelSwitcher';
 import { Portal } from '../../utils/autoPlacement';
 import BtcsPanel from './BtcsPanel';
 import BetaTesterManagementCFS from './BetaTesterManagementCFS';
@@ -94,6 +95,7 @@ const BtcsFloatPanel = ({ onClose }) => {
 
           <span className="text-[10px] text-slate-500 hidden sm:inline">drag to move · right-click a tester for controls</span>
           <div className="flex-1" />
+          <PanelSwitcher currentId="btcs" />
           <button type="button" onClick={() => setMinimized((v) => !v)} onPointerDown={(e) => e.stopPropagation()}
             className="p-1 rounded text-slate-400 hover:text-slate-200 hover:bg-slate-800" title={minimized ? 'Expand' : 'Minimize'}>
             <Minus className="w-4 h-4" />

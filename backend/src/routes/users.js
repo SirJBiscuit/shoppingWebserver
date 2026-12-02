@@ -220,4 +220,50 @@ router.post('/guest-login', async (req, res) => {
   }
 });
 
+// Admin: impersonate a user — returns a JWT for that account so the admin
+// can debug issues from the user's seat. Blocked for admin targets (no
+// point impersonating yourself sideways) and always logged server-side.
+router.post('/admin/:userId/impersonate', auth, isAdmin, async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const result = await db.query(
+      'SELECT id, username, email, is_admin, is_guest, subscription_tier FROM users WHERE id = $1',
+      [userId]
+    );
+    const target = result.rows[0];
+    if (!target) return res.status(404).json({ error: 'User not found' });
+    if (target.is_admin) {
+      return res.status(403).json({ error: 'Cannot impersonate another admin' });
+    }
+
+    const jwt = require('jsonwebtoken');
+    const token = jwt.sign(
+      {
+        id: target.id,
+        username: target.username,
+        impersonated_by: req.user.id,
+        impersonated_by_name: req.user.username,
+      },
+      process.env.JWT_SECRET,
+      { expiresIn: '2h' }
+    );
+
+    console.log(`[impersonate] admin ${req.user.username} (${req.user.id}) -> user ${target.username} (${target.id})`);
+    res.json({
+      token,
+      user: {
+        id: target.id,
+        username: target.username,
+        email: target.email,
+        isGuest: target.is_guest,
+        subscriptionTier: target.subscription_tier,
+        impersonatedBy: req.user.username,
+      }
+    });
+  } catch (error) {
+    console.error('Error impersonating user:', error);
+    res.status(500).json({ error: 'Failed to impersonate user' });
+  }
+});
+
 module.exports = router;

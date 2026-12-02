@@ -54,6 +54,10 @@ const REGISTRY = [
   { key: 'git_panel', wikiKey: 'git-panel', name: 'Git Integration', category: 'admin', state: 'admin_testing' },
   { key: 'audit_log', wikiKey: 'audit-log', name: 'Admin Audit Log', category: 'admin', state: 'admin_testing' },
   { key: 'feature_wiki', wikiKey: 'feature-wiki', name: 'Feature Wiki', category: 'admin', state: 'admin_testing' },
+  // Gate for the retired /admin pages — everything moved to the rail.
+  // Disabled by default; flip to admin_testing in the wiki Flags tab to
+  // verify a legacy page, then back to disabled.
+  { key: 'legacy_admin_pages', wikiKey: null, name: 'Legacy Admin Pages', category: 'admin', state: 'disabled' },
 ];
 
 // wikiKey → feature_key lookups both directions

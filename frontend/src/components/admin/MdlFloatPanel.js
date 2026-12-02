@@ -1,6 +1,7 @@
 import { useRef, useState, useEffect, useCallback } from 'react';
 import { motion } from 'framer-motion';
 import { Brain, X, Minus, Check, Ban, Trash2, RefreshCw, Store, GitMerge, Pencil, Sparkles, Image as ImageIcon } from 'lucide-react';
+import PanelSwitcher from './PanelSwitcher';
 import { Portal } from '../../utils/autoPlacement';
 import api from '../../services/api';
 import ConfirmModal from '../../limbo/modals/ConfirmModal';
@@ -185,6 +186,7 @@ const MdlFloatPanel = ({ onClose }) => {
             {view === 'icons' && 'donated icons — approve to share with everyone'}
           </span>
           <div className="flex-1" />
+          <PanelSwitcher currentId="mdl" />
           <button type="button" onClick={load} className="p-1 rounded text-slate-400 hover:text-slate-200 hover:bg-slate-800" title="Refresh">
             <RefreshCw className="w-3.5 h-3.5" />
           </button>

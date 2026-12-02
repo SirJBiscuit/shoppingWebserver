@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { X, Minus, BookOpen } from 'lucide-react';
+import PanelSwitcher from './PanelSwitcher';
 import { Portal } from '../../utils/autoPlacement';
 import FeatureWikiPanel from './FeatureWikiPanel';
 
@@ -50,6 +51,7 @@ const FeatureWikiFloatPanel = ({ onClose }) => {
           <BookOpen className="w-4 h-4 text-indigo-400" />
           <span className="text-xs font-bold text-slate-200 uppercase tracking-wider">Feature Wiki</span>
           <div className="flex-1" />
+          <PanelSwitcher currentId="wiki" />
           <button type="button" onClick={() => setMinimized((v) => !v)} onPointerDown={(e) => e.stopPropagation()}
             className="p-1 rounded text-slate-400 hover:text-slate-200 hover:bg-slate-800" title={minimized ? 'Expand' : 'Minimize'}>
             <Minus className="w-4 h-4" />

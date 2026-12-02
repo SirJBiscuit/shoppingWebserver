@@ -16,6 +16,9 @@ import AdminToolbar from './components/AdminToolbar';
 import UpdateNotification from './components/UpdateNotification';
 import UpdateBanner from './components/UpdateBanner';
 import BetaPinLayer from './components/beta/BetaPinLayer';
+import TooltipLayer from './components/TooltipLayer';
+import ImpersonationBanner from './components/admin/ImpersonationBanner';
+import LegacyAdminGate from './components/admin/LegacyAdminGate';
 import SoundBindings from './components/SoundBindings';
 import AdminContextPanel from './components/AdminContextPanel';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -128,14 +131,17 @@ const AnimatedRoutes = () => {
         {/* <Route path="/subscription" element={<PrivateRoute><Subscription /></PrivateRoute>} /> */} {/* Disabled - not ready */}
         {/* <Route path="/premium" element={<PrivateRoute><Premium /></PrivateRoute>} /> */} {/* Disabled - not ready */}
         {/* <Route path="/history" element={<PrivateRoute><History /></PrivateRoute>} /> */} {/* Disabled - will redo with new systems */}
-        <Route path="/admin" element={<PrivateRoute><Admin /></PrivateRoute>} />
-        <Route path="/admin/training" element={<PrivateRoute><AdminTraining /></PrivateRoute>} />
-        <Route path="/admin/products" element={<PrivateRoute><MDLProducts /></PrivateRoute>} />
-        <Route path="/admin/beta" element={<PrivateRoute><AdminBetaDashboard /></PrivateRoute>} />
-        <Route path="/admin/btcs" element={<PrivateRoute><AdminBtcs /></PrivateRoute>} />
+        {/* Legacy admin pages — parked behind the legacy_admin_pages flag.
+            Everything moved to the admin rail; flip the flag to
+            admin_testing in the wiki Flags tab to verify parity. */}
+        <Route path="/admin" element={<PrivateRoute><LegacyAdminGate><Admin /></LegacyAdminGate></PrivateRoute>} />
+        <Route path="/admin/training" element={<PrivateRoute><LegacyAdminGate><AdminTraining /></LegacyAdminGate></PrivateRoute>} />
+        <Route path="/admin/products" element={<PrivateRoute><LegacyAdminGate><MDLProducts /></LegacyAdminGate></PrivateRoute>} />
+        <Route path="/admin/beta" element={<PrivateRoute><LegacyAdminGate><AdminBetaDashboard /></LegacyAdminGate></PrivateRoute>} />
+        <Route path="/admin/btcs" element={<PrivateRoute><LegacyAdminGate><AdminBtcs /></LegacyAdminGate></PrivateRoute>} />
         <Route path="/icons" element={<PrivateRoute><IconCollectionGallery /></PrivateRoute>} />
         {/* <Route path="/customize" element={<PrivateRoute><CustomizationHub /></PrivateRoute>} /> */} {/* Disabled - backburner, replaced by AES */}
-        <Route path="/admin/icons" element={<PrivateRoute><IconUploadPanel /></PrivateRoute>} />
+        <Route path="/admin/icons" element={<PrivateRoute><LegacyAdminGate><IconUploadPanel /></LegacyAdminGate></PrivateRoute>} />
         {/* Legacy sidebar paths seeded before migration 046 */}
         <Route path="/dashboard" element={<Navigate to="/" replace />} />
         <Route path="/lists" element={<Navigate to="/" replace />} />
@@ -179,6 +185,8 @@ const AppWithEditor = () => {
         <UpdateBanner />
         <AdminToolbar />
         <BetaPinLayer />
+        <TooltipLayer />
+        <ImpersonationBanner />
         <SoundBindings />
         <AdminContextPanel />
         <AnimatedRoutes />

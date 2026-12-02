@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Minus, BarChart3, Users, ShieldCheck, Settings2, Sparkles, GraduationCap, BookOpen } from 'lucide-react';
+import PanelSwitcher from './PanelSwitcher';
 import { Portal } from '../../utils/autoPlacement';
 import LearningAnalyticsPanel from './LearningAnalyticsPanel';
 
@@ -91,6 +92,7 @@ const LearningAnalyticsFloatPanel = ({ onClose }) => {
           </div>
 
           <div className="flex-1" />
+          <PanelSwitcher currentId="analytics" />
           <button type="button" onClick={() => setMinimized((v) => !v)} onPointerDown={(e) => e.stopPropagation()}
             className="p-1 rounded text-slate-400 hover:text-slate-200 hover:bg-slate-800" title={minimized ? 'Expand' : 'Minimize'}>
             <Minus className="w-4 h-4" />

@@ -975,3 +975,14 @@ release note. No Devin/Windsurf attribution in commits, ever.
 - Widget scheme + World Time widget: widgetSchema registry (zones/labels/adminOnly/settings), generic useWidgetSettings + settings gear on all widgets, dual-clock Vienna/EST widget w/ awake band
 - World Time: 3-track band (awake/online/my work), work window + shared-awake calc, best catch window, online-now status, mobile stacking
 - QuickTimePicker + time field type (min-of-day, 12/24h aware); friend profiles w/ observed ranges driving predicted online window; nextcloud MKCOL + sharp fallback for image upload 500
+
+## Admin rail consolidation — panels, switcher, legacy gate (latest)
+- New rail panels: SystemFloatPanel (Updates + Services + docker Logs + Changelog + Security/QuickLogin + Storage + Git), UsersFloatPanel (search, role toggles, pw reset, delete, impersonate, IP bans), SoundsFloatPanel (SoundPanel library + element-bindings UI — backend CRUD existed, no page exposed it), StoresFloatPanel (all users' store_locations + delete), TrainingFloatPanel (price training stats + tab), BetaDashFloatPanel, ReviewFloatPanel.
+- Panel switcher: panelRegistry.js lists every admin panel + open event; PanelSwitcher grid button lives in every panel header (AdminFloatShell panelId prop + hand-wired into the 4 older panels) — jump between tools without returning to the rail.
+- Impersonation: POST /api/users/admin/:userId/impersonate signs a 2h JWT (impersonated_by claims, admin targets blocked, server-logged); ImpersonationBanner pill survives the reload and restores the stashed admin token.
+- Admin store endpoints: GET /api/stores/admin/all (owner + favorite counts), DELETE /api/stores/admin/:storeId — registered before /:storeId so no route shadowing.
+- LegacyAdminGate: all six /admin/* routes render a "moved to the rail" card with per-panel jump buttons while feature flag legacy_admin_pages is disabled (default) — flip it to admin_testing in the wiki Flags tab to verify parity, then back off.
+- Sidebar: Manage Stores removed (StoreManager stranded — user store mgmt needs a new home), five admin entries collapsed to one Admin button that opens the rail tray (beta:openTray).
+- BetaPinLayer: new beta:openMdl event + listener; rail tool config moved below its state deps (was TDZ — would crash every admin render).
+- VERIFY before deleting old pages: system→System panel all 7 tabs, users→Users panel incl. impersonate round-trip, security→System>Security, storage→System>Storage, sounds→Sounds panel bindings CRUD, training→Training panel, products→MdlFloatPanel icons view, beta dashboard→BetaDash panel, logs→System>Logs, changelog→System>Changelog, review→Review panel.
+- Still open: weekly ad scraper system, widget drawer/picker + learned layout presets, AVE buttons-as-widgets, mobile rail drawer verify on device.

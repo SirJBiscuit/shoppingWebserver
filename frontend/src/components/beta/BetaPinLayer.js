@@ -19,11 +19,19 @@ import {
   BarChart3, ThumbsUp, ThumbsDown, Lock, Pencil, Move, Download, RotateCcw,
   LocateFixed, Copy, Flag, Bug, Lightbulb, AlertTriangle, HelpCircle, Star,
   Crosshair, Ghost, PanelRightClose, PanelRightOpen, PanelLeftClose, Pin, Archive,
-  Search, SlidersHorizontal, ListChecks, StickyNote, MapPinned, Activity, Award, Brain, BookOpen
+  Search, SlidersHorizontal, ListChecks, StickyNote, MapPinned, Activity, Award, Brain, BookOpen,
+  Users, Store, Volume2, LayoutDashboard, GraduationCap, Tag, Server, Shield
 } from 'lucide-react';
 import MdlFloatPanel from '../admin/MdlFloatPanel';
 import LearningAnalyticsFloatPanel from '../admin/LearningAnalyticsFloatPanel';
 import FeatureWikiFloatPanel from '../admin/FeatureWikiFloatPanel';
+import SystemFloatPanel from '../admin/SystemFloatPanel';
+import UsersFloatPanel from '../admin/UsersFloatPanel';
+import SoundsFloatPanel from '../admin/SoundsFloatPanel';
+import StoresFloatPanel from '../admin/StoresFloatPanel';
+import BetaDashFloatPanel from '../admin/BetaDashFloatPanel';
+import TrainingFloatPanel from '../admin/TrainingFloatPanel';
+import ReviewFloatPanel from '../admin/ReviewFloatPanel';
 
 // ---------------------------------------------------------------------------
 // BetaPinLayer — global beta feedback overlay
@@ -751,6 +759,118 @@ const BetaPinLayer = () => {
   // the measurement feeds back and ratchets you up the screen.
   const betaOnly = useCornerOffset(['beta']);
   const railBelow = useCornerOffset(['beta', 'restoretab']);
+
+  // Color-coded rail tool system — accents per category, rendered via railBtn.
+  const RAIL_ACCENT = {
+    amber: 'bg-amber-600/30 text-amber-300', rose: 'bg-rose-600/30 text-rose-300',
+    violet: 'bg-violet-600/30 text-violet-300', cyan: 'bg-cyan-600/30 text-cyan-300',
+    indigo: 'bg-indigo-600/30 text-indigo-300', emerald: 'bg-emerald-600/30 text-emerald-300',
+    blue: 'bg-blue-600/30 text-blue-300', teal: 'bg-teal-600/30 text-teal-300',
+    slate: 'bg-slate-600/40 text-slate-200',
+  };
+  const RAIL_IDLE = 'text-slate-400 hover:text-slate-200 hover:bg-slate-800';
+  const RAIL_BAND = {
+    amber: 'bg-amber-500/60', rose: 'bg-rose-500/60', violet: 'bg-violet-500/60',
+    cyan: 'bg-cyan-500/60', indigo: 'bg-indigo-500/60', emerald: 'bg-emerald-500/60',
+    slate: 'bg-slate-500/60',
+  };
+  const railBtn = (key, IconC, accent, active, tip, desc, onClickFn, badgeEl) => (
+    <button key={key} type="button" onClick={onClickFn}
+      className={`p-2 rounded-lg transition relative ${active ? RAIL_ACCENT[accent] : RAIL_IDLE}`}
+      data-tip={tip} data-tip-desc={desc} data-tip-accent={accent} data-tip-admin>
+      <IconC className="w-4 h-4" />{badgeEl}
+    </button>
+  );
+  const railBand = (accent, label) => (
+    <div key={`band-${accent}-${label}`} className={`w-5 h-1 rounded-full ${RAIL_BAND[accent]}`}
+      data-tip={label} data-tip-accent={accent} />
+  );
+
+  // Panel/popover state — declared before the rail config below, which
+  // reads these eagerly for its `active` flags (TDZ otherwise).
+  const [svcOpen, setSvcOpen] = useState(false);
+  const [btcsPanelOpen, setBtcsPanelOpen] = useState(false);
+  const [mdlPanelOpen, setMdlPanelOpen] = useState(false);
+  const [analyticsOpen, setAnalyticsOpen] = useState(false);
+  const [wikiOpen, setWikiOpen] = useState(false);
+  const [trayOpen, setTrayOpen] = useState(false);   // expanding secondary tray
+  const [systemOpen, setSystemOpen] = useState(false);
+  const [usersOpen, setUsersOpen] = useState(false);
+  const [soundsOpen, setSoundsOpen] = useState(false);
+  const [storesOpen, setStoresOpen] = useState(false);
+  const [betaDashOpen, setBetaDashOpen] = useState(false);
+  const [trainingOpen, setTrainingOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [mobileRailOpen, setMobileRailOpen] = useState(false); // mobile pull-out rail drawer
+  const railCollapsed = useRailCollapsed(); // the admin rail folds away to a tab above itself
+  const [services, setServices] = useState(null);
+  // standby (idle maintenance page) and unknown (unprobeable, e.g. the
+  // loopback-bound webhook) are normal states — only down/degraded dim the dot
+  const svcWorst = !services ? 'unknown'
+    : services.some((s) => s.status === 'down') ? 'down'
+    : services.some((s) => s.status === 'degraded') ? 'degraded'
+    : 'up';
+
+  // The single source of truth for rail tools — the desktop rail, the
+  // expanding tray and the mobile pull-out drawer all render this config.
+  const railGroups = [
+    { accent: 'amber', label: 'Pin & feedback tools', tools: [
+      { key: 'inspect', icon: Crosshair, active: inspectMode, tip: 'Inspect elements',
+        desc: 'Hover highlights, click for position info — no pin dropped',
+        go: () => { setInspectMode((v) => !v); setInspectData(null); } },
+      { key: 'ghosts', icon: Ghost, active: showGhosts, tip: 'Ghost pins',
+        desc: 'Show where deleted pins were', go: () => setShowGhosts((v) => !v) },
+      { key: 'viewer', icon: MessageSquare, active: panelOpen, tip: 'Admin viewer',
+        desc: 'Pins, messages, polls & history', go: () => setPanelOpen((v) => !v) },
+      { key: 'hide', icon: stackHidden ? PanelRightOpen : PanelRightClose, active: stackHidden,
+        tip: stackHidden ? 'Show beta controls' : 'Hide beta controls',
+        desc: 'App buttons drop into place when beta controls are hidden',
+        go: () => setStackHidden((v) => !v) },
+    ]},
+    { accent: 'rose', label: 'Beta program', tools: [
+      { key: 'btcs', icon: Award, active: btcsPanelOpen, tip: 'BTCS panel',
+        desc: 'Testers, scores, features, backups & recovery', go: () => setBtcsPanelOpen((v) => !v) },
+      { key: 'betadash', icon: LayoutDashboard, active: betaDashOpen, tip: 'Beta dashboard',
+        desc: 'Tester activity & program overview', go: () => setBetaDashOpen((v) => !v) },
+    ]},
+    { accent: 'violet', label: 'Data & vocabulary', tools: [
+      { key: 'mdl', icon: Brain, active: mdlPanelOpen, tip: 'MDL panel',
+        desc: 'Approve/reject/forget learned vocabulary — terms, products, aisles, icons',
+        go: () => setMdlPanelOpen((v) => !v) },
+      { key: 'stores', icon: Store, active: storesOpen, tip: 'Store admin',
+        desc: 'Manage stores across all users', go: () => setStoresOpen((v) => !v) },
+    ]},
+    { accent: 'cyan', label: 'Usage learning', tools: [
+      { key: 'analytics', icon: BarChart3, active: analyticsOpen, tip: 'Usage learning',
+        desc: 'Activity, funnels, widget usage, errors, tracking controls & export',
+        go: () => setAnalyticsOpen((v) => !v) },
+      { key: 'training', icon: GraduationCap, active: trainingOpen, tip: 'Training queue',
+        desc: 'Review harvested terms before they enter the MDL', go: () => setTrainingOpen((v) => !v) },
+    ]},
+    { accent: 'indigo', label: 'Docs & reference', tools: [
+      { key: 'wiki', icon: BookOpen, active: wikiOpen, tip: 'Feature wiki',
+        desc: 'How every feature in the app works + live flag controls', go: () => setWikiOpen((v) => !v) },
+    ]},
+    { accent: 'emerald', label: 'System', tools: [
+      { key: 'svc', icon: Activity, active: svcOpen, tip: 'Service status',
+        desc: 'Backend, DB, ntfy, tunnel & webhook health', go: () => setSvcOpen((v) => !v),
+        badge: <span className={`absolute top-1 right-1 w-2 h-2 rounded-full ${{
+          up: 'bg-emerald-500', degraded: 'bg-amber-500 animate-pulse',
+          down: 'bg-red-500 animate-pulse', unknown: 'bg-gray-500',
+        }[svcWorst]}`} /> },
+      { key: 'system', icon: Server, active: systemOpen, tip: 'System',
+        desc: 'Updates, server health, logs & changelog', go: () => setSystemOpen((v) => !v) },
+    ]},
+  ];
+  const trayTools = [
+    { key: 'users', icon: Users, accent: 'blue', active: usersOpen, tip: 'User management',
+      desc: 'Accounts, roles, bans, resets & impersonation', go: () => setUsersOpen((v) => !v) },
+    { key: 'sounds', icon: Volume2, accent: 'violet', active: soundsOpen, tip: 'Sound studio',
+      desc: 'Sound library, event bindings & element picker', go: () => setSoundsOpen((v) => !v) },
+    { key: 'review', icon: Tag, accent: 'emerald', active: reviewOpen, tip: 'Price review',
+      desc: 'Flagged price suggestions & corrections', go: () => setReviewOpen((v) => !v) },
+  ];
+  const renderRailBtn = (t) => railBtn(t.key, t.icon, t.accent || 'slate', t.active, t.tip, t.desc, t.go, t.badge);
   const panelShift = usePanelShift();
   // Shared side — the whole corner assembly (apps stack, beta stack, admin
   // sidebar) moves between left/right together.
@@ -769,13 +889,6 @@ const BetaPinLayer = () => {
 
   // Admin service health — polled while an admin is present so the rail
   // button dot always reflects the worst service state.
-  const [svcOpen, setSvcOpen] = useState(false);
-  const [btcsPanelOpen, setBtcsPanelOpen] = useState(false);
-  const [mdlPanelOpen, setMdlPanelOpen] = useState(false);
-  const [analyticsOpen, setAnalyticsOpen] = useState(false);
-  const [wikiOpen, setWikiOpen] = useState(false);
-  const railCollapsed = useRailCollapsed(); // the admin rail folds away to a tab above itself
-  const [services, setServices] = useState(null);
   useEffect(() => {
     if (!isAdmin || !canUse) return undefined;
     let dead = false;
@@ -788,13 +901,6 @@ const BetaPinLayer = () => {
     const id = setInterval(load, 30000);
     return () => { dead = true; clearInterval(id); };
   }, [isAdmin, canUse]);
-  // standby (idle maintenance page) and unknown (unprobeable, e.g. the
-  // loopback-bound webhook) are normal states — only down/degraded dim the dot
-  const svcWorst = !services ? 'unknown'
-    : services.some((s) => s.status === 'down') ? 'down'
-    : services.some((s) => s.status === 'degraded') ? 'degraded'
-    : 'up';
-
   // Track document height — used for the doc-% fallback when a pin's
   // element anchor no longer resolves. Logged-out the layer renders
   // nothing, so skip the observer entirely (its setState would still
@@ -1136,6 +1242,16 @@ const BetaPinLayer = () => {
     const openWiki = () => setWikiOpen(true);
     const toggleInspect = () => setInspectMode((v) => !v);
     const openGuide = () => setGuideOpen(true);
+    const openTray = () => { setTrayOpen(true); if (isAdmin) setRailCollapsed(false); };
+    const toggleTray = () => { setTrayOpen((v) => !v); if (isAdmin) setRailCollapsed(false); };
+    const openSystem = () => setSystemOpen(true);
+    const openUsers = () => setUsersOpen(true);
+    const openSounds = () => setSoundsOpen(true);
+    const openStores = () => setStoresOpen(true);
+    const openBetaDash = () => setBetaDashOpen(true);
+    const openTraining = () => setTrainingOpen(true);
+    const openReview = () => setReviewOpen(true);
+    const openMdl = () => setMdlPanelOpen(true);
     window.addEventListener('beta:dropPinAt', onDropAt);
     window.addEventListener('beta:openBtcs', openBtcs);
     window.addEventListener('beta:openViewer', openViewer);
@@ -1143,6 +1259,16 @@ const BetaPinLayer = () => {
     window.addEventListener('beta:openWiki', openWiki);
     window.addEventListener('beta:toggleInspect', toggleInspect);
     window.addEventListener('beta:openGuide', openGuide);
+    window.addEventListener('beta:openTray', openTray);
+    window.addEventListener('beta:toggleTray', toggleTray);
+    window.addEventListener('beta:openSystem', openSystem);
+    window.addEventListener('beta:openUsers', openUsers);
+    window.addEventListener('beta:openSounds', openSounds);
+    window.addEventListener('beta:openStores', openStores);
+    window.addEventListener('beta:openBetaDash', openBetaDash);
+    window.addEventListener('beta:openTraining', openTraining);
+    window.addEventListener('beta:openReview', openReview);
+    window.addEventListener('beta:openMdl', openMdl);
     return () => {
       window.removeEventListener('beta:dropPinAt', onDropAt);
       window.removeEventListener('beta:openBtcs', openBtcs);
@@ -1151,6 +1277,16 @@ const BetaPinLayer = () => {
       window.removeEventListener('beta:openWiki', openWiki);
       window.removeEventListener('beta:toggleInspect', toggleInspect);
       window.removeEventListener('beta:openGuide', openGuide);
+      window.removeEventListener('beta:openTray', openTray);
+      window.removeEventListener('beta:toggleTray', toggleTray);
+      window.removeEventListener('beta:openSystem', openSystem);
+      window.removeEventListener('beta:openUsers', openUsers);
+      window.removeEventListener('beta:openSounds', openSounds);
+      window.removeEventListener('beta:openStores', openStores);
+      window.removeEventListener('beta:openBetaDash', openBetaDash);
+      window.removeEventListener('beta:openTraining', openTraining);
+      window.removeEventListener('beta:openReview', openReview);
+      window.removeEventListener('beta:openMdl', openMdl);
     };
   }, []);
 
@@ -3045,65 +3181,63 @@ const BetaPinLayer = () => {
               : (railCollapsed ? <PanelRightClose className="w-3.5 h-3.5" /> : <PanelRightOpen className="w-3.5 h-3.5" />)}
           </button>
           {!railCollapsed && (
-          <div className={`flex flex-col items-center gap-1 bg-slate-900/90 border border-slate-700 ${floatSide === 'left' ? 'rounded-r-xl border-l-0' : 'rounded-l-xl border-r-0'} py-2 px-1.5 shadow-xl`}>
-          <button
-            onClick={() => { setInspectMode((v) => !v); setInspectData(null); }}
-            className={`p-2 rounded-lg transition ${inspectMode ? 'bg-cyan-600/30 text-cyan-300' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'}`}
-            title="Inspect elements — hover highlights, click for position info (no pin dropped)"
-          ><Crosshair className="w-4 h-4" /></button>
-          <button
-            onClick={() => setShowGhosts((v) => !v)}
-            className={`p-2 rounded-lg transition ${showGhosts ? 'bg-violet-600/30 text-violet-300' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'}`}
-            title="Ghost pins — show where deleted pins were"
-          ><Ghost className="w-4 h-4" /></button>
-          <button
-            onClick={() => setPanelOpen((v) => !v)}
-            className={`p-2 rounded-lg transition ${panelOpen ? 'bg-blue-600/30 text-blue-300' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'}`}
-            title="Admin Viewer — pins, messages, polls & history"
-          ><MessageSquare className="w-4 h-4" /></button>
-          <button
-            onClick={() => setBtcsPanelOpen((v) => !v)}
-            className={`p-2 rounded-lg transition ${btcsPanelOpen ? 'bg-amber-600/30 text-amber-300' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'}`}
-            title="BTCS panel — testers, scores, features, backups & recovery (floating panel)"
-          ><Award className="w-4 h-4" /></button>
-          <button
-            onClick={() => setMdlPanelOpen((v) => !v)}
-            className={`p-2 rounded-lg transition ${mdlPanelOpen ? 'bg-violet-600/30 text-violet-300' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'}`}
-            title="MDL terms — approve/reject/forget learned vocabulary (custom units, categories, aisles, icons)"
-          ><Brain className="w-4 h-4" /></button>
-          <button
-            onClick={() => setAnalyticsOpen((v) => !v)}
-            className={`p-2 rounded-lg transition ${analyticsOpen ? 'bg-cyan-600/30 text-cyan-300' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'}`}
-            title="Usage Learning — user activity, funnels, widget usage, errors, tracking controls & export"
-          ><BarChart3 className="w-4 h-4" /></button>
-          <button
-            onClick={() => setWikiOpen((v) => !v)}
-            className={`p-2 rounded-lg transition ${wikiOpen ? 'bg-indigo-600/30 text-indigo-300' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'}`}
-            title="Feature Wiki — how every feature in the app works (floating encyclopedia)"
-          ><BookOpen className="w-4 h-4" /></button>
+          <div className={`flex flex-col items-center gap-1 bg-slate-900/90 border border-slate-700 ${floatSide === 'left' ? 'rounded-r-xl border-l-0' : 'rounded-l-xl border-r-0'} py-2 px-1.5 shadow-xl max-h-[72vh] overflow-y-auto scrollbar-3d`}>
+          {railGroups.map((g) => (
+            <React.Fragment key={g.label}>
+              {railBand(g.accent, g.label)}
+              {g.tools.map((t) => railBtn(t.key, t.icon, g.accent, t.active, t.tip, t.desc, t.go, t.badge))}
+            </React.Fragment>
+          ))}
+
           <div className="w-6 h-px bg-slate-700 my-0.5" />
-          <button
-            onClick={() => setStackHidden((v) => !v)}
-            className={`p-2 rounded-lg transition ${stackHidden ? 'bg-amber-600/30 text-amber-300' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'}`}
-            title={stackHidden ? 'Show beta controls (viewer / pins / pin button)' : 'Hide beta controls — apps buttons drop into place'}
-          >{stackHidden ? <PanelRightOpen className="w-4 h-4" /> : <PanelRightClose className="w-4 h-4" />}</button>
-          <div className="w-6 h-px bg-slate-700 my-0.5" />
-          <button
-            onClick={() => setSvcOpen((v) => !v)}
-            className={`p-2 rounded-lg transition relative ${svcOpen ? 'bg-emerald-600/30 text-emerald-300' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'}`}
-            title="Service status — backend, DB, ntfy, tunnel & webhook health"
-          >
-            <Activity className="w-4 h-4" />
-            <span className={`absolute top-1 right-1 w-2 h-2 rounded-full ${{
-              up: 'bg-emerald-500',
-              degraded: 'bg-amber-500 animate-pulse',
-              down: 'bg-red-500 animate-pulse',
-              unknown: 'bg-gray-500',
-            }[svcWorst]}`} />
-          </button>
+          {railBtn('tray', Plus, 'slate', trayOpen, trayOpen ? 'Close tools tray' : 'More admin tools',
+            'Users, sounds, price review & more — the expanding tool tray',
+            () => setTrayOpen((v) => !v))}
+          {trayOpen && (
+            <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }}
+              className="flex flex-col items-center gap-1 overflow-hidden">
+              {railBand('slate', 'More tools')}
+              {trayTools.map(renderRailBtn)}
+            </motion.div>
+          )}
           </div>
           )}
         </div>
+      )}
+
+      {/* Mobile admin rail — pull-out edge drawer. The desktop rail is
+          hidden below md; on touch devices a small edge tab slides out the
+          same color-coded tool set in a vertically scrollable drawer. */}
+      {isAdmin && canUse && !dropMode && !moving && isMobile && !mobileRailOpen && (
+        <button type="button"
+          onClick={() => setMobileRailOpen(true)}
+          className={`fixed ${floatSide === 'left' ? 'left-0 rounded-r-xl' : 'right-0 rounded-l-xl'} top-[38%] z-[46] bg-slate-900/90 border border-amber-600/50 ${floatSide === 'left' ? 'border-l-0' : 'border-r-0'} px-1.5 py-3 text-amber-400 shadow-xl touch-manipulation`}
+          data-tip="Admin tools" data-tip-desc="Pull out the admin rail" data-tip-accent="amber" data-tip-admin>
+          <Shield className="w-4 h-4" />
+        </button>
+      )}
+      {isAdmin && isMobile && mobileRailOpen && (
+        <motion.div
+          initial={{ x: floatSide === 'left' ? -80 : 80, opacity: 0 }}
+          animate={{ x: 0, opacity: 1 }}
+          transition={{ type: 'spring', damping: 26, stiffness: 300 }}
+          className={`fixed ${floatSide === 'left' ? 'left-0' : 'right-0'} top-[12%] z-[46] flex flex-col items-center gap-1 bg-slate-900/95 border border-slate-700 ${floatSide === 'left' ? 'rounded-r-xl border-l-0' : 'rounded-l-xl border-r-0'} py-2 px-1.5 shadow-2xl max-h-[76vh] overflow-y-auto scrollbar-3d`}
+        >
+          <button type="button" onClick={() => setMobileRailOpen(false)}
+            className="p-2 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800"
+            data-tip="Close rail" data-tip-accent="slate">
+            <X className="w-4 h-4" />
+          </button>
+          {railGroups.map((g) => (
+            <React.Fragment key={g.label}>
+              {railBand(g.accent, g.label)}
+              {g.tools.map((t) => railBtn(t.key, t.icon, g.accent, t.active, t.tip, t.desc,
+                () => { t.go(); }, t.badge))}
+            </React.Fragment>
+          ))}
+          {railBand('slate', 'More tools')}
+          {trayTools.map(renderRailBtn)}
+        </motion.div>
       )}
 
       {/* BTCS floating panel — the rail Award button opens this instead
@@ -3127,11 +3261,20 @@ const BetaPinLayer = () => {
         <FeatureWikiFloatPanel onClose={() => setWikiOpen(false)} />
       )}
 
+      {/* Tray + system float panels — old /admin tabs, rebuilt as rail tools */}
+      {isAdmin && systemOpen && <SystemFloatPanel onClose={() => setSystemOpen(false)} />}
+      {isAdmin && usersOpen && <UsersFloatPanel onClose={() => setUsersOpen(false)} />}
+      {isAdmin && soundsOpen && <SoundsFloatPanel onClose={() => setSoundsOpen(false)} />}
+      {isAdmin && storesOpen && <StoresFloatPanel onClose={() => setStoresOpen(false)} />}
+      {isAdmin && betaDashOpen && <BetaDashFloatPanel onClose={() => setBetaDashOpen(false)} />}
+      {isAdmin && trainingOpen && <TrainingFloatPanel onClose={() => setTrainingOpen(false)} />}
+      {isAdmin && reviewOpen && <ReviewFloatPanel onClose={() => setReviewOpen(false)} />}
+
       {/* Service status popover — sits beside the admin rail */}
       {isAdmin && svcOpen && !dropMode && !moving && !railCollapsed && (
         <div
-          className={`hidden md:flex fixed ${floatSide === 'left' ? 'left-14 lg:left-[328px]' : 'right-14'} z-[46] flex-col w-64 bg-slate-900/95 border border-slate-700 rounded-xl shadow-2xl overflow-hidden transition-all duration-300`}
-          style={{ bottom: railBelow + 4, transform: `translateX(${-panelShift}px)` }}
+          className={`${isMobile ? 'flex right-4 left-4 w-auto bottom-4' : `hidden md:flex ${floatSide === 'left' ? 'left-14 lg:left-[328px]' : 'right-14'} w-64`} fixed z-[46] flex-col bg-slate-900/95 border border-slate-700 rounded-xl shadow-2xl overflow-hidden transition-all duration-300`}
+          style={isMobile ? undefined : { bottom: railBelow + 4, transform: `translateX(${-panelShift}px)` }}
         >
           <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800">
             <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">Services</span>

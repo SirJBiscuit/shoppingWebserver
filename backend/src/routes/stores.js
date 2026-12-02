@@ -1,6 +1,6 @@
 const express = require('express');
 const db = require('../database/db');
-const { authenticateToken } = require('../middleware/auth');
+const { authenticateToken, isAdmin } = require('../middleware/auth');
 const { requireFeature } = require('../middleware/featureAccess');
 const { normName, learnTerm, resolveStore } = require('../services/mdlTerms');
 
@@ -11,6 +11,36 @@ router.use(authenticateToken);
 router.use(requireFeature('store_locations'));
 
 // Get user's custom stores
+// Admin: every store in the system, across all users, with owner names.
+router.get('/admin/all', isAdmin, async (req, res) => {
+  try {
+    const result = await db.query(
+      `SELECT s.*, u.username AS owner_name,
+              (SELECT COUNT(*) FROM user_favorite_stores f WHERE f.store_location_id = s.id)::int AS favorited_by
+       FROM store_locations s
+       LEFT JOIN users u ON u.id = s.created_by
+       ORDER BY s.created_at DESC NULLS LAST`
+    );
+    res.json({ stores: result.rows });
+  } catch (error) {
+    console.error('Error fetching all stores (admin):', error);
+    res.status(500).json({ error: 'Failed to fetch stores' });
+  }
+});
+
+// Admin: remove any store (not just own).
+router.delete('/admin/:storeId', isAdmin, async (req, res) => {
+  try {
+    const { storeId } = req.params;
+    const result = await db.query('DELETE FROM store_locations WHERE id = $1 RETURNING id, name', [storeId]);
+    if (!result.rows[0]) return res.status(404).json({ error: 'Store not found' });
+    res.json({ message: `Store "${result.rows[0].name}" removed`, store: result.rows[0] });
+  } catch (error) {
+    console.error('Error deleting store (admin):', error);
+    res.status(500).json({ error: 'Failed to delete store' });
+  }
+});
+
 router.get('/user', async (req, res) => {
   try {
     const result = await db.query(
