@@ -1,6 +1,10 @@
 const express = require('express');
 const router = express.Router();
+
+
 const { authenticateToken } = require('../middleware/auth');
+const { requireFeature } = require('../middleware/featureAccess');
+
 const { 
   getXPProgress,
   calculateTripXP,
@@ -12,6 +16,9 @@ const {
   rollRarity
 } = require('../utils/xpSystem');
 const db = require('../database/db');
+// Feature flag gate — see services/featureFlags.js (state lifecycle + overrides)
+router.use(authenticateToken, requireFeature('xp_leveling'));
+
 
 // ============================================
 // XP TRANSACTION ROUTES

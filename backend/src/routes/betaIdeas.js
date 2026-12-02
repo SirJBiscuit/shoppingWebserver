@@ -1,7 +1,13 @@
 const express = require('express');
 const router = express.Router();
+
+
 const db = require('../database/db');
 const { authenticateToken, isAdmin } = require('../middleware/auth');
+const { requireFeature } = require('../middleware/featureAccess');
+
+// Feature flag gate — see services/featureFlags.js (state lifecycle + overrides)
+router.use(authenticateToken, requireFeature('beta_viewer'));
 
 // Private admin ideas board — only admins can see it.
 const TAGS = ['idea', 'task', 'note', 'plan', 'investigate', 'risk'];

@@ -1,8 +1,15 @@
 const express = require('express');
 const router = express.Router();
+
+
 const db = require('../database/db');
 const { authenticateToken, isAdmin } = require('../middleware/auth');
+const { requireFeature } = require('../middleware/featureAccess');
+
 const ntfy = require('../services/ntfyService');
+// Feature flag gate — see services/featureFlags.js (state lifecycle + overrides)
+router.use(authenticateToken, requireFeature('ntfy_notifications'));
+
 
 // Notification types a user can toggle. Anything missing counts as ON.
 const USER_TYPES = ['expiry', 'feature_release', 'broadcast'];
@@ -46,18 +53,35 @@ router.put('/settings', authenticateToken, async (req, res) => {
       return res.status(400).json({ error: 'Topic may only contain letters, numbers, dashes and underscores' });
     }
 
-    const result = await db.query(
-      `INSERT INTO ntfy_user_settings (user_id, topic, enabled, types, updated_at)
-       VALUES ($1, $2, $3, $4, NOW())
-       ON CONFLICT (user_id) DO UPDATE SET
-         topic = EXCLUDED.topic,
-         enabled = EXCLUDED.enabled,
-         types = EXCLUDED.types,
-         updated_at = NOW()
-       RETURNING topic, enabled, types`,
-      [req.user.id, safeTopic, enabled === true, JSON.stringify(cleanTypes(types, USER_TYPES))]
-    );
-    res.json(result.rows[0]);
+    const clean = JSON.stringify(cleanTypes(types, USER_TYPES));
+    try {
+      const result = await db.query(
+        `INSERT INTO ntfy_user_settings (user_id, topic, enabled, types, updated_at)
+         VALUES ($1, $2, $3, $4, NOW())
+         ON CONFLICT (user_id) DO UPDATE SET
+           topic = EXCLUDED.topic,
+           enabled = EXCLUDED.enabled,
+           types = EXCLUDED.types,
+           updated_at = NOW()
+         RETURNING topic, enabled, types`,
+        [req.user.id, safeTopic, enabled === true, clean]
+      );
+      return res.json(result.rows[0]);
+    } catch (inner) {
+      // 42P10: prod table exists but user_id has no unique constraint
+      // (partial migration) — UPDATE-then-INSERT works without it.
+      if (inner.code !== '42P10') throw inner;
+      const upd = await db.query(
+        'UPDATE ntfy_user_settings SET topic=$2, enabled=$3, types=$4, updated_at=NOW() WHERE user_id=$1 RETURNING topic, enabled, types',
+        [req.user.id, safeTopic, enabled === true, clean]
+      );
+      if (upd.rows.length > 0) return res.json(upd.rows[0]);
+      const ins = await db.query(
+        'INSERT INTO ntfy_user_settings (user_id, topic, enabled, types, updated_at) VALUES ($1,$2,$3,$4,NOW()) RETURNING topic, enabled, types',
+        [req.user.id, safeTopic, enabled === true, clean]
+      );
+      return res.json(ins.rows[0]);
+    }
   } catch (error) {
     console.error('Error saving ntfy settings:', error);
     res.status(500).json({ error: 'Failed to save ntfy settings' });
@@ -88,7 +112,7 @@ router.get('/recent', authenticateToken, async (req, res) => {
 router.post('/test', authenticateToken, async (req, res) => {
   try {
     const s = await ntfy.getUserSettings(req.user.id);
-    if (!s || !s.topic) return res.status(400).json({ error: 'Save a topic first' });
+    if (!s?.topic) return res.status(400).json({ error: 'Save a topic first' });
     const ok = await ntfy.publish(s.topic, 'Listzy test 🎉', 'Push notifications are working!', { tags: 'tada', priority: 4 });
     await ntfy.logSend(req.user.id, 'test', 'Listzy test 🎉', 'Push notifications are working!', ok);
     if (!ok) return res.status(502).json({ error: 'Could not reach ntfy — check the topic name' });
@@ -102,7 +126,7 @@ router.post('/test', authenticateToken, async (req, res) => {
 // ============ ADMIN ============
 
 // GET /api/ntfy/admin/settings
-router.get('/admin/settings', authenticateToken, isAdmin, async (req, res) => {
+router.get('/admin/settings', authenticateToken, isAdmin, async (_req, res) => {
   try {
     const s = await ntfy.getAdminSettings();
     res.json({
@@ -148,11 +172,57 @@ router.put('/admin/settings', authenticateToken, isAdmin, async (req, res) => {
   }
 });
 
+// GET /api/ntfy/admin/diag — why aren't user pushes arriving? Reports the
+// schema health + reachability facts the "user pushes broken" debug needs.
+router.get('/admin/diag', authenticateToken, isAdmin, async (_req, res) => {
+  const diag = { checks: {} };
+  try {
+    const table = await db.query(
+      "SELECT to_regclass('public.ntfy_user_settings') AS t"
+    );
+    diag.checks.userTableExists = table.rows[0].t !== null;
+
+    const uniq = await db.query(
+      `SELECT COUNT(*)::int AS c FROM pg_index i
+        JOIN pg_class t ON t.oid = i.indrelid
+       WHERE t.relname = 'ntfy_user_settings' AND i.indisunique`
+    ).catch(() => ({ rows: [{ c: 0 }] }));
+    diag.checks.uniqueConstraintOnUserId = uniq.rows[0].c > 0;
+
+    const cols = await db.query(
+      `SELECT column_name, data_type FROM information_schema.columns
+        WHERE table_name = 'ntfy_user_settings'`
+    ).catch(() => ({ rows: [] }));
+    diag.checks.columns = cols.rows;
+
+    const counts = await db.query(
+      `SELECT COUNT(*)::int AS total,
+              COUNT(*) FILTER (WHERE enabled AND topic <> '')::int AS reachable,
+              COUNT(*) FILTER (WHERE enabled AND topic <> ''
+                AND EXISTS (SELECT 1 FROM users u WHERE u.id = s.user_id AND u.is_beta_tester))::int AS reachable_beta
+         FROM ntfy_user_settings s`
+    ).catch(() => ({ rows: [{ total: null, reachable: null, reachable_beta: null }] }));
+    diag.checks.userRows = counts.rows[0];
+
+    const recent = await db.query(
+      `SELECT scope, type, delivered, COUNT(*)::int AS c, MAX(sent_at) AS last
+         FROM ntfy_notifications GROUP BY scope, type, delivered ORDER BY last DESC LIMIT 15`
+    ).catch(() => ({ rows: [] }));
+    diag.checks.recentSends = recent.rows;
+
+    diag.healthy = diag.checks.userTableExists && diag.checks.uniqueConstraintOnUserId;
+    res.json(diag);
+  } catch (error) {
+    console.error('ntfy diag failed:', error);
+    res.status(500).json({ error: 'Diagnostics failed', partial: diag });
+  }
+});
+
 // POST /api/ntfy/admin/test — ping the admin topic
-router.post('/admin/test', authenticateToken, isAdmin, async (req, res) => {
+router.post('/admin/test', authenticateToken, isAdmin, async (_req, res) => {
   try {
     const s = await ntfy.getAdminSettings();
-    if (!s || !s.topic) return res.status(400).json({ error: 'Save an admin topic first' });
+    if (!s?.topic) return res.status(400).json({ error: 'Save an admin topic first' });
     const ok = await ntfy.publish(s.topic, 'Listzy admin test 🛡️', 'Admin alerts are working!', { tags: 'shield', priority: 4 });
     if (!ok) return res.status(502).json({ error: 'Could not reach ntfy — check the topic name' });
     res.json({ success: true });

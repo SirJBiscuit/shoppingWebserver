@@ -1,9 +1,13 @@
 const express = require('express');
 const router = express.Router();
+
+
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs').promises;
 const { authenticateToken, isAdmin } = require('../middleware/auth');
+const { requireFeature } = require('../middleware/featureAccess');
+
 const { parseIconFilename, validateIconFilename, getRarityColor } = require('../utils/iconParser');
 const { 
   getVisibleIconCount, 
@@ -12,6 +16,9 @@ const {
   getIconsPerLevelUp 
 } = require('../utils/xpSystem');
 const db = require('../database/db');
+// Feature flag gate — see services/featureFlags.js (state lifecycle + overrides)
+router.use(authenticateToken, requireFeature('cosmetics'));
+
 
 // Configure multer for icon uploads. Icons live under /storage/icons —
 // the shop_storage volume mounted at /storage — so uploads survive

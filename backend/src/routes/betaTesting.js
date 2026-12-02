@@ -4,10 +4,22 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const db = require('../database/db');
 const { authenticateToken, isAdmin } = require('../middleware/auth');
+const { requireFeature } = require('../middleware/featureAccess');
 const ntfy = require('../services/ntfyService');
 const btcs = require('../services/btcs');
 const betaBackup = require('../services/betaBackup');
 const { iconQuota } = require('../services/iconQuota');
+
+// Feature flag gate — beta signup/verification paths stay public so
+// pre-login registration can never be locked out by the flag.
+const BETA_PUBLIC = new Set(['/verify-code', '/codes/validate', '/register']);
+router.use((req, res, next) => {
+  if (BETA_PUBLIC.has(req.path)) return next();
+  return authenticateToken(req, res, (err) => {
+    if (err) return next(err);
+    return requireFeature('btcs_chat')(req, res, next);
+  });
+});
 
 // Shared code-validation helper (table: beta_testing_codes — migration 043)
 const validateCode = async (code) => {

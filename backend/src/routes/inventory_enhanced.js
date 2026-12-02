@@ -1,6 +1,7 @@
 const express = require('express');
 const db = require('../database/db');
 const { authenticateToken } = require('../middleware/auth');
+const { requireFeature } = require('../middleware/featureAccess');
 const { 
   calculateExpiration, 
   recordExpirationFeedback,
@@ -10,6 +11,9 @@ const {
 const ntfy = require('../services/ntfyService');
 
 const router = express.Router();
+
+// Feature flag gate — see services/featureFlags.js (state lifecycle + overrides)
+router.use(authenticateToken, requireFeature('kitchen_inventory'));
 
 // ============================================
 // CUSTOM STORAGE LOCATIONS
@@ -171,6 +175,8 @@ router.post('/locations/reorder', authenticateToken, async (req, res) => {
 
 // Get all inventory items with filters
 router.get('/', authenticateToken, async (req, res) => {
+  let query = '';
+  let params = [];
   try {
     const { 
       storage_location, 
@@ -182,7 +188,7 @@ router.get('/', authenticateToken, async (req, res) => {
       sort_order // asc, desc
     } = req.query;
     
-    let query = `
+    query = `
       SELECT 
         i.*,
         it.name as item_name,
@@ -196,7 +202,7 @@ router.get('/', authenticateToken, async (req, res) => {
       WHERE i.user_id = $1
     `;
     
-    const params = [req.user.id];
+    params = [req.user.id];
     let paramCount = 2;
     
     // Filters

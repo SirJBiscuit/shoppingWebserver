@@ -1,11 +1,14 @@
 const express = require('express');
 const db = require('../database/db');
 const { authenticateToken } = require('../middleware/auth');
+const { requireFeature } = require('../middleware/featureAccess');
 const { normName, learnTerm, resolveStore } = require('../services/mdlTerms');
 
 const router = express.Router();
 
 router.use(authenticateToken);
+// Feature flag gate — see services/featureFlags.js (state lifecycle + overrides)
+router.use(requireFeature('store_locations'));
 
 // Get user's custom stores
 router.get('/user', async (req, res) => {

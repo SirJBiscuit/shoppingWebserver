@@ -2,8 +2,11 @@ const express = require('express');
 const router = express.Router();
 const db = require('../database/db');
 const { authenticateToken } = require('../middleware/auth');
+const { requireFeature } = require('../middleware/featureAccess');
 
 router.use(authenticateToken);
+// Feature flag gate — see services/featureFlags.js (state lifecycle + overrides)
+router.use(requireFeature('price_tracking'));
 
 // Get price history chart data for an item (like RuneScape Grand Exchange)
 router.get('/item/:itemName/chart', async (req, res) => {

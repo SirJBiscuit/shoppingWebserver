@@ -1,9 +1,13 @@
 const express = require('express');
 const db = require('../database/db');
 const { authenticateToken } = require('../middleware/auth');
+const { requireFeature } = require('../middleware/featureAccess');
 const { addCustomCategory } = require('../utils/categories');
 
 const router = express.Router();
+
+// Feature flag gate — see services/featureFlags.js (state lifecycle + overrides)
+router.use(authenticateToken, requireFeature('shopping_lists'));
 
 // Seed the custom-category registry from the DB so canonicalizeCategory
 // keeps user-created names on the write path (no folding into 'Other').

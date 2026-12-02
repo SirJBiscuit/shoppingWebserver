@@ -1,6 +1,7 @@
 const express = require('express');
 const db = require('../database/db');
 const { authenticateToken } = require('../middleware/auth');
+const { requireFeature } = require('../middleware/featureAccess');
 const { resolveCategory } = require('../utils/categories');
 const { 
   scrapeRecipe,
@@ -18,6 +19,9 @@ const {
 } = require('../services/recipeInventoryService');
 
 const router = express.Router();
+
+// Feature flag gate — see services/featureFlags.js (state lifecycle + overrides)
+router.use(authenticateToken, requireFeature('recipes'));
 
 // Get all recipes for user with filters
 router.get('/', authenticateToken, async (req, res) => {

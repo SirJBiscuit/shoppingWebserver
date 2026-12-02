@@ -1,10 +1,13 @@
 const express = require('express');
 const db = require('../database/db');
 const { authenticateToken } = require('../middleware/auth');
+const { requireFeature } = require('../middleware/featureAccess');
 
 const router = express.Router();
 
 router.use(authenticateToken);
+// Feature flag gate — see services/featureFlags.js (state lifecycle + overrides)
+router.use(requireFeature('shopping_lists'));
 
 router.get('/smart-suggestions', async (req, res) => {
   try {

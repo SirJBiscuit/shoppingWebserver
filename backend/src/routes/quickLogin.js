@@ -4,9 +4,22 @@ const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const db = require('../database/db');
 const { authenticateToken, isQuickLoginEligible } = require('../middleware/auth');
+const { requireFeature } = require('../middleware/featureAccess');
 const ipGuard = require('../services/ipGuard');
 
 const router = express.Router();
+
+// Feature flag gate — challenge/verify/code are pre-login (a disabled flag
+// must not lock users out of password login; the pad simply stops being
+// offered because the UI hides it). All management routes are gated.
+const QL_PUBLIC = new Set(['/challenge', '/verify', '/code']);
+router.use((req, res, next) => {
+  if (QL_PUBLIC.has(req.path)) return next();
+  return authenticateToken(req, res, (err) => {
+    if (err) return next(err);
+    return requireFeature('quick_login')(req, res, next);
+  });
+});
 
 /**
  * Admin quick login — shoulder-surf resistant.

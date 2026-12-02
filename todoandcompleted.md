@@ -20,7 +20,7 @@ release note. No Devin/Windsurf attribution in commits, ever.
 
 ## 🔴 Open — Bugs / Errors
 
-### 1. Recipe book delete — SECOND bug found (frontend), fix in working tree
+### 1. ~~Recipe book delete — SECOND bug found (frontend)~~ VERIFIED FIXED on live (2026-11)
 
 - **Symptom:** trash can / delete buttons don't delete the recipe; page looked frozen;
   console showed `Failed to check recipes: 500` and `Delete recipe error:`.
@@ -90,13 +90,23 @@ release note. No Devin/Windsurf attribution in commits, ever.
 
 ### 7. ntfy — only beta alerts arriving (user-side pushes broken)
 
-- **Likely cause:** prod partial migration — if `ntfy_user_settings` is missing
-  `types`/`last_expiry_alert_at` columns, every user-side ntfy query fails silently.
-- **Fixes (committed):** migration `101_ntfy_schema_repair.sql` re-asserts the whole
-  ntfy schema defensively; `getUserSettings`/`notifyUsers` retry slim queries on
-  `42703` so a missing `types` column can't kill user pushes.
-- **Verify on prod:** `docker exec -i shop_postgres psql -U shopuser -d shopdb \
-  -c "\d ntfy_user_settings"` after deploy.
+- **Status 2026-11: STILL BROKEN per user report.** Migration 101 (schema repair) +
+  42703 retries shipped but pushes still don't reach regular users.
+- **New likely root cause:** PUT /ntfy/settings uses ON CONFLICT (user_id) —
+  needs a unique constraint; a partially-migrated table throws 42P10 and every
+  user save 500s → no ntfy_user_settings rows → nothing to send to. Also:
+  types non-jsonb → notifyUsers filter throws 42883/22P02 (unhandled → 0 sent);
+  user_id column itself may be missing; getUserSettings didn't survive 42P01.
+- **Fixes (this batch):** migration 137_ntfy_user_settings_repair.sql — adds
+  user_id if absent, dedupes, creates the unique index, retypes types to jsonb.
+  PUT /settings gets a 42P10 → UPDATE-then-INSERT fallback; getUserSettings
+  survives 42P01; notifyUsers retries on 42703/42883/22P02.
+- **Diagnostics:** GET /api/ntfy/admin/diag (new) reports table existence,
+  unique constraint, column types, reachable-user counts and recent send log —
+  hit it after deploy to see the real prod state.
+- **Verify on prod:** GET /api/ntfy/admin/diag → healthy:true, then a user
+  saves topic + test push arrives.
+
 
 ### 9. Admin "Admin sidebar" rail gets covered by floating UI — FIXED
 
@@ -266,8 +276,8 @@ release note. No Devin/Windsurf attribution in commits, ever.
 
 - [ ] Retest recipe delete on live site (see bug #1)
 - [ ] Confirm migration `100_list_item_removal_log` ran: `docker exec -i shop_postgres psql -U shopuser -d shopdb -c "\d list_item_removal_log"`
-- [ ] Verify "Previously removed — tap to re-add" section shows items (needs migration 100)
-- [ ] Verify smart suggestions show price / exact name / MDL training data + 3d scrollbar
+- [x] Verify "Previously removed — tap to re-add" section shows items (needs migration 100) — verified
+- [x] Verify smart suggestions show price / exact name / MDL training data + 3d scrollbar — verified
 - [ ] Fix or accept Codacy warnings: `SmartSuggestionsContent` (15 params, NLOC 55),
       smart-suggestions route (NLOC 124)
 - [x] Fix `/api/version` path bug (bug #3) — done in update-detection work
@@ -277,6 +287,7 @@ release note. No Devin/Windsurf attribution in commits, ever.
       (was silently broken — see bug #7)
 - [ ] ntfy: install watchdog.sh in host crontab (bug #8); verify admin `downtime`
       toggle writes `.ntfy-watchdog.json` with `downtime:false` when off
+- [ ] Browser inspector: verify right-click Inspect still works post-redesign
 
 ---
 
@@ -344,6 +355,48 @@ release note. No Devin/Windsurf attribution in commits, ever.
 ---
 
 ## ✅ Completed log (newest first)
+
+- **2026-11 pending** — ntfy user-push repair + requireFeature wiring (migration 137):
+  - ntfy_user_settings deep repair: unique index on user_id (fixes 42P10 save
+    crashes), user_id column re-asserted, dedupe, types retyped to jsonb.
+    PUT /settings falls back to UPDATE-then-INSERT on 42P10; getUserSettings
+    survives 42P01; notifyUsers retries on 42703/42883/22P02.
+  - GET /api/ntfy/admin/diag — schema health + reachable counts + send log.
+  - requireFeature(key) mounted on 26 routers: shopping/items/suggestions/
+    categories→shopping_lists; inventory_enhanced/pantry/expiration→
+    kitchen_inventory; staging→staging_area; recipes→recipes; xp→xp_leveling;
+    cosmetics+sounds→cosmetics; stores→store_locations; deals→store_deals;
+    priceTrends→price_tracking; mdl→mdl; ntfy+notifications→ntfy_notifications;
+    betaPins→beta_pins; betaPolls/messages/ideas/feedback→beta_viewer;
+    betaTesting→btcs_chat; quickLogin→quick_login. betaTesting/quickLogin use
+    path-exempt gates so pre-login signup/challenge paths stay public.
+    Flags are now real 403s, not just hidden UI.
+- **`dc7da0f`** — Feature flag redo: single lifecycle state per flag
+  (disabled/admin_testing/beta/live/premium/deprecated), feature_flag_overrides
+  (per-user/group allow|deny), premium one-click setup, featureRegistry
+  wiki↔flag auto-sync at boot, Flags management tab inside the Feature Wiki
+  panel + inline flag cards on wiki entries, full audit to learning_admin_audit.
+- **`eb0a1dd`** — Feature Wiki float panel (rail BookOpen + context menu):
+  33 entries × what/how/admin-tips, search + categories, copy-as-text.
+  Admin pins render amber in the pins viewer (author_is_admin).
+- **`6dc4f74`** — Learning rollups + smart purge (user_learning_daily,
+  passive kinds purged after 3d), scheduled per-source harvest cadence,
+  learning-harvester (searches/deal views → MDL candidates), staging-name
+  producers, ready-capability ntfy alerts + Enable now buttons, Guide view
+  (event data dictionary), retention + 'what the data says' recommendation
+  cards, per-user digest, health card, personalized Deals widget,
+  widget move/hide + search.query tracking.
+- **`4e25c59`** — Unified Training Data Manager (training_queue +
+  training_rules, single gated apply path into mdl_custom_terms), deals→MDL
+  harvester, user term suggestions, ingest hardening (per-user + global rate
+  windows, payload caps, throttled retention).
+- **`059435a`** — 3D form controls app-wide (checkbox/radio/select/number
+  steppers), learning rail 4-view refactor (analytics/users/beta cohort/
+  controls), group tracking gates, sampling, per-user opt-out, admin audit,
+  insights service (insightsForUser/isUserProbablyActive).
+- **`b513b24`** — Usage learning rail panel: funnels, widget/error
+  analytics, tracking controls (retention, payload toggle, event kinds).
+
 
 - **`e8a5857`** — Login typing lag root cause: `BetaPinLayer`'s
   `usePinLayerTick(1000)` ran a 1s interval + capture-phase scroll and

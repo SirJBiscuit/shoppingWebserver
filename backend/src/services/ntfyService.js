@@ -67,6 +67,7 @@ async function getUserSettings(userId) {
     );
     return rows[0] || null;
   } catch (err) {
+    if (err.code === '42P01') return null; // table missing entirely → defaults
     if (err.code !== '42703') throw err; // undefined_column → slim retry only
     const { rows } = await db.query(
       'SELECT topic, enabled FROM ntfy_user_settings WHERE user_id = $1',
@@ -119,8 +120,9 @@ async function notifyUsers(type, title, message, { betaOnly = false, tags = 'lis
         [type]
       ));
     } catch (err) {
-      if (err.code !== '42703') throw err;
-      // No types column — treat everyone enabled as opted in
+      // 42703 missing column · 42883 types not jsonb · 22P02 uncastable
+      // values — in all cases treat everyone enabled as opted in.
+      if (!['42703', '42883', '22P02'].includes(err.code)) throw err;
       ({ rows } = await db.query(
         `SELECT s.user_id, s.topic FROM ntfy_user_settings s
          JOIN users u ON u.id = s.user_id

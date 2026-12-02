@@ -1,10 +1,13 @@
 const express = require('express');
 const db = require('../database/db');
 const { authenticateToken } = require('../middleware/auth');
+const { requireFeature } = require('../middleware/featureAccess');
 
 const router = express.Router();
 
 router.use(authenticateToken);
+// Feature flag gate — see services/featureFlags.js (state lifecycle + overrides)
+router.use(requireFeature('store_deals'));
 
 // Get weekly deals for a store
 router.get('/stores/:storeId/deals', async (req, res) => {

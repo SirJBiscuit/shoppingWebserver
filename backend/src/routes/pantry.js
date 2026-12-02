@@ -1,8 +1,12 @@
 const express = require('express');
 const db = require('../database/db');
 const { authenticateToken } = require('../middleware/auth');
+const { requireFeature } = require('../middleware/featureAccess');
 
 const router = express.Router();
+
+// Feature flag gate — see services/featureFlags.js (state lifecycle + overrides)
+router.use(authenticateToken, requireFeature('kitchen_inventory'));
 
 /**
  * /api/pantry — Home Inventory API.

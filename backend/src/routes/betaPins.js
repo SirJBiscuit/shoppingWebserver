@@ -1,8 +1,15 @@
 const express = require('express');
 const router = express.Router();
+
+
 const db = require('../database/db');
 const { authenticateToken, isAdmin } = require('../middleware/auth');
+const { requireFeature } = require('../middleware/featureAccess');
+
 const btcs = require('../services/btcs');
+// Feature flag gate — see services/featureFlags.js (state lifecycle + overrides)
+router.use(authenticateToken, requireFeature('beta_pins'));
+
 
 const SEVERITIES = [
   'critical', 'problem', 'annoying', 'needs_tweak',

@@ -2,6 +2,7 @@ const express = require('express');
 const { body, validationResult } = require('express-validator');
 const db = require('../database/db');
 const { authenticateToken } = require('../middleware/auth');
+const { requireFeature } = require('../middleware/featureAccess');
 const { updateItemPreferences } = require('../services/itemPreferences');
 const { recordItemCheckOff, getPersonalizedSortOrder } = require('../services/sortingLearning');
 const { canonicalizeCategory, resolveCategory } = require('../utils/categories');
@@ -10,6 +11,8 @@ const { learnTerm, resolveStore } = require('../services/mdlTerms');
 const router = express.Router();
 
 router.use(authenticateToken);
+// Feature flag gate — see services/featureFlags.js (state lifecycle + overrides)
+router.use(requireFeature('shopping_lists'));
 
 router.get('/lists', async (req, res) => {
   try {

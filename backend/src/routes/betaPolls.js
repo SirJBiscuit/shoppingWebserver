@@ -1,7 +1,13 @@
 const express = require('express');
 const router = express.Router();
+
+
 const db = require('../database/db');
 const { authenticateToken, isAdmin } = require('../middleware/auth');
+const { requireFeature } = require('../middleware/featureAccess');
+
+// Feature flag gate — see services/featureFlags.js (state lifecycle + overrides)
+router.use(authenticateToken, requireFeature('beta_viewer'));
 
 const VOTES = ['yes', 'no'];
 // Progress-style lifecycle: open (voting) → thinking → in_progress →

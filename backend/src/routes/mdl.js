@@ -5,14 +5,20 @@
 
 const express = require('express');
 const router = express.Router();
+
+
 const db = require('../database/db');
 const { authenticateToken } = require('../middleware/auth');
+const { requireFeature } = require('../middleware/featureAccess');
 const { canonicalizeCategory } = require('../utils/canonicalCategory');
 const { detectCategoryForName } = require('../utils/categories');
 const mdlQuality = require('../services/mdlQuality');
 const { normName, learnTerm } = require('../services/mdlTerms');
 const fs = require('fs');
 const path = require('path');
+
+// Feature flag gate — see services/featureFlags.js (state lifecycle + overrides)
+router.use(authenticateToken, requireFeature('mdl'));
 
 /**
  * Learn a name -> canonical category mapping (064 mdl_category_learned).

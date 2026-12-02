@@ -4,8 +4,12 @@ const path = require('path');
 const fs = require('fs').promises;
 const db = require('../database/db');
 const { authenticateToken, isAdmin } = require('../middleware/auth');
+const { requireFeature } = require('../middleware/featureAccess');
 
 const router = express.Router();
+
+// Feature flag gate — see services/featureFlags.js (state lifecycle + overrides)
+router.use(authenticateToken, requireFeature('cosmetics'));
 
 /**
  * Sound system — Postgres edition.

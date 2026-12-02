@@ -1,7 +1,11 @@
 const express = require('express');
 const router = express.Router();
+
+
 const db = require('../database/db');
 const { authenticateToken } = require('../middleware/auth');
+const { requireFeature } = require('../middleware/featureAccess');
+
 const tq = require('../services/trainingQueue');
 const { 
   generateRotationSuggestions, 
@@ -10,6 +14,9 @@ const {
   resolveSuggestion,
   getSuggestionsSummary
 } = require('../services/rotationService');
+// Feature flag gate — see services/featureFlags.js (state lifecycle + overrides)
+router.use(authenticateToken, requireFeature('staging_area'));
+
 
 // ============================================
 // STAGING AREA ROUTES

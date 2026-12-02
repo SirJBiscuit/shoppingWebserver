@@ -1,11 +1,14 @@
 const express = require('express');
 const { authenticateToken } = require('../middleware/auth');
+const { requireFeature } = require('../middleware/featureAccess');
 const { getItemPreferences, getItemPreference } = require('../services/itemPreferences');
 const db = require('../database/db');
 
 const router = express.Router();
 
 router.use(authenticateToken);
+// Feature flag gate — see services/featureFlags.js (state lifecycle + overrides)
+router.use(requireFeature('shopping_lists'));
 
 // Upsert an item in the user's items dictionary — the "train this item"
 // write used by the lab pantry picker and the Lab List. Accepts

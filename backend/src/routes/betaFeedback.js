@@ -1,7 +1,13 @@
 const express = require('express');
 const router = express.Router();
+
+
 const db = require('../database/db');
 const { authenticateToken, isAdmin } = require('../middleware/auth');
+const { requireFeature } = require('../middleware/featureAccess');
+
+// Feature flag gate — see services/featureFlags.js (state lifecycle + overrides)
+router.use(authenticateToken, requireFeature('beta_viewer'));
 
 // Schema-safe allowlists (migration 044 CHECK constraints)
 const VALID_TYPES = ['bug', 'feature', 'idea', 'general'];

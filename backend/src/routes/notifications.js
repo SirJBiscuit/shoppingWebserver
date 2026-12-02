@@ -1,8 +1,15 @@
 const express = require('express');
 const router = express.Router();
+
+
 const db = require('../database/db');
 const { authenticateToken, isAdmin } = require('../middleware/auth');
+const { requireFeature } = require('../middleware/featureAccess');
+
 const ntfy = require('../services/ntfyService');
+// Feature flag gate — see services/featureFlags.js (state lifecycle + overrides)
+router.use(authenticateToken, requireFeature('ntfy_notifications'));
+
 
 // GET /api/notifications — the calling user's notifications, unread first
 router.get('/', authenticateToken, async (req, res) => {
