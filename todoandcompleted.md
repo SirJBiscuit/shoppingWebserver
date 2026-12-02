@@ -921,3 +921,4 @@ release note. No Devin/Windsurf attribution in commits, ever.
 - Recipe send fix: missing schema moved to auto-run migrations (128), dedupe Recipe Shopping List + skip existing items + ownership check; SendToListModal Pick/New segmented mode
 - Widget scheme + World Time widget: widgetSchema registry (zones/labels/adminOnly/settings), generic useWidgetSettings + settings gear on all widgets, dual-clock Vienna/EST widget w/ awake band
 - World Time: 3-track band (awake/online/my work), work window + shared-awake calc, best catch window, online-now status, mobile stacking
+- QuickTimePicker + time field type (min-of-day, 12/24h aware); friend profiles w/ observed ranges driving predicted online window; nextcloud MKCOL + sharp fallback for image upload 500

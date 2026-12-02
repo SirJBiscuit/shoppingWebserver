@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { Settings2, RotateCcw } from 'lucide-react';
 import useWidgetSettings from '../../widgets/useWidgetSettings';
+import QuickTimePicker from '../ui/QuickTimePicker';
+
+// time fields store minutes-of-day; legacy saves were plain hours (0-23)
+const toMins = (v, dfltH = 0) => {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return dfltH * 60;
+  return n <= 24 ? n * 60 : Math.min(1439, n);
+};
 
 /**
  * WidgetSettingsButton — the standard per-widget settings gear.
@@ -47,6 +55,15 @@ const WidgetSettingsButton = ({ widgetId, fields = null, buttonClass = '' }) => 
           value={values[s.key] ?? s.default}
           onChange={(e) => setSetting(s.key, Math.max(s.min ?? 0, Math.min(s.max ?? 99, parseInt(e.target.value, 10) || 0)))}
           className={common}
+        />
+      );
+    }
+    if (s.type === 'time') {
+      return (
+        <QuickTimePicker
+          value={toMins(values[s.key], s.default)}
+          onChange={(m) => setSetting(s.key, m)}
+          format24={values.format === '24h'}
         />
       );
     }

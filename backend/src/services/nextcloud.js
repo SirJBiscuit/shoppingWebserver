@@ -16,9 +16,30 @@ class NextcloudService {
     };
   }
 
+  // WebDAV PUT fails with 409 when the parent collection doesn't exist —
+  // walk the path segments and MKCOL each one first (405 = already there).
+  async ensureCollection(dirPath) {
+    const parts = dirPath.split('/').filter(Boolean);
+    let cur = '';
+    for (const p of parts) {
+      cur += `/${p}`;
+      try {
+        await axios.request({
+          method: 'MKCOL',
+          url: `${this.baseUrl}/remote.php/dav/files/${this.username}${cur}`,
+          auth: this.getAuth(),
+        });
+      } catch (error) {
+        if (error.response?.status !== 405) throw error;
+      }
+    }
+  }
+
   async uploadImage(buffer, filename, folder = '') {
     try {
-      const path = `${this.uploadPath}${folder ? '/' + folder : ''}/${filename}`;
+      const dir = `${this.uploadPath}${folder ? '/' + folder : ''}`;
+      const path = `${dir}/${filename}`;
+      await this.ensureCollection(dir);
       const url = `${this.baseUrl}/remote.php/dav/files/${this.username}${path}`;
 
       await axios.put(url, buffer, {
@@ -32,8 +53,12 @@ class NextcloudService {
       const publicUrl = await this.createShareLink(path);
       return publicUrl || `${this.baseUrl}${path}`;
     } catch (error) {
-      console.error('Nextcloud upload error:', error.message);
-      throw new Error('Failed to upload image to Nextcloud');
+      const status = error.response?.status;
+      const detail = error.response?.data
+        ? String(error.response.data).slice(0, 200)
+        : error.message;
+      console.error('Nextcloud upload error:', status || '', detail);
+      throw new Error(`Nextcloud upload failed${status ? ` (HTTP ${status})` : ''}: ${detail}`);
     }
   }
 

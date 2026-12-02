@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Globe2, Moon, Sun, Sunrise, Sunset, AlarmClock, AlarmClockOff } from 'lucide-react';
+import { Globe2, Moon, Sun, Sunrise, Sunset, AlarmClock, AlarmClockOff, Users, Pencil, X } from 'lucide-react';
 import useWidgetSettings from '../../widgets/useWidgetSettings';
+import { widgetById } from '../../widgets/widgetSchema';
 import WidgetSettingsButton from './WidgetSettingsButton';
+import QuickTimePicker from '../ui/QuickTimePicker';
+
+// Reuse the friend timezone list from the schema for the profile editor.
+const TZ_OPTIONS = widgetById('world-time')?.settings.find((s) => s.key === 'friendZone')?.options || [];
 
 // Phase of day → icon + card tint. 4 phases read at a glance.
 const phaseOf = (h) =>
@@ -49,6 +54,17 @@ const clampSegs = (from, to) => {
 };
 const segOverlap = (a, b) => Math.max(0, Math.min(a.to, b.to) - Math.max(a.from, b.from));
 
+// Settings may hold legacy hour values (<=24) — normalize to minutes-of-day.
+const toMins = (v, dfltH) => {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return dfltH * 60;
+  return n <= 24 ? n * 60 : Math.min(1439, n);
+};
+const median = (arr) => {
+  const s = arr.slice().sort((a, b) => a - b);
+  return s[Math.floor((s.length - 1) / 2)];
+};
+
 // One side of the dual clock — name, tz abbreviation, big time, date,
 // tinted by the phase of day. `chip` renders a per-person settings gear.
 const ClockCard = ({ name, c, align, chip }) => {
@@ -84,10 +100,29 @@ const WorldTimeWidget = () => {
   const { values, setSetting } = useWidgetSettings('world-time');
   const { friendName = 'Friend', myName = 'You', myZone = 'America/New_York', friendZone = 'Europe/Vienna', format = '12h' } = values;
   const is24h = format === '24h';
-  const wake = Math.min(23, Math.max(0, values.wakeHour ?? 7));
-  const sleep = Math.min(23, Math.max(0, values.sleepHour ?? 23));
-  const workStart = Math.min(23, Math.max(0, values.myWorkStart ?? 9));
-  const workEnd = Math.min(23, Math.max(0, values.myWorkEnd ?? 17));
+  const workStartM = toMins(values.myWorkStart, 9);
+  const workEndM = toMins(values.myWorkEnd, 17);
+
+  // Friend profiles — `friends` is a saved list; the active one overrides
+  // the flat friend_* defaults. Observed ranges feed the predicted window.
+  const friends = Array.isArray(values.friends) ? values.friends : [];
+  const activeIdx = Math.min(Math.max(0, values.activeFriend ?? 0), Math.max(0, friends.length - 1));
+  const friend = friends[activeIdx] || null;
+  const fName = friend?.name || friendName;
+  const fZone = friend?.zone || friendZone;
+  const wakeM = friend?.wakeM ?? toMins(values.wakeHour, 7);
+  const sleepM = friend?.sleepM ?? toMins(values.sleepHour, 23);
+  const observed = Array.isArray(friend?.observed)
+    ? friend.observed.filter((o) => Number.isFinite(o?.from) && Number.isFinite(o?.to))
+    : [];
+  // Predicted window = median of observed on/off times (n ≥ 1 overrides config)
+  const predicted = observed.length
+    ? { from: median(observed.map((o) => o.from)), to: median(observed.map((o) => o.to)), n: observed.length }
+    : null;
+  const onlineStartM = predicted ? predicted.from : (friend?.onlineStartM ?? toMins(values.friendOnlineStart, 17));
+  const onlineEndM = predicted ? predicted.to : (friend?.onlineEndM ?? toMins(values.friendOnlineEnd, 23));
+  const [friendsOpen, setFriendsOpen] = useState(false);
+  const [friendDraft, setFriendDraft] = useState(null); // {idx,name,zone,wakeM,sleepM,onlineStartM,onlineEndM,observed}
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -96,7 +131,7 @@ const WorldTimeWidget = () => {
   }, []);
 
   const my = useMemo(() => ({ ...clock(myZone, now, is24h), mins: minsOfDay(myZone, now), tz: tzShort(myZone, now) }), [now, myZone, is24h]);
-  const their = useMemo(() => ({ ...clock(friendZone, now, is24h), mins: minsOfDay(friendZone, now), tz: tzShort(friendZone, now) }), [now, friendZone, is24h]);
+  const their = useMemo(() => ({ ...clock(fZone, now, is24h), mins: minsOfDay(fZone, now), tz: tzShort(fZone, now) }), [now, fZone, is24h]);
 
   // Signed offset (their clock − mine), snapped into (-12h, +12h].
   let diffMin = their.mins - my.mins;
@@ -106,7 +141,6 @@ const WorldTimeWidget = () => {
   const diffTxt = diffH === 0 ? 'same time' : `${Math.abs(diffH)}h ${diffH > 0 ? 'ahead' : 'behind'}`;
 
   // Awake band on their axis — wraps midnight when sleep < wake.
-  const wakeM = wake * 60, sleepM = sleep * 60;
   const wraps = sleepM <= wakeM;
   const awake = wraps ? their.mins >= wakeM || their.mins < sleepM : their.mins >= wakeM && their.mins < sleepM;
   const untilBoundary = awake
@@ -128,18 +162,16 @@ const WorldTimeWidget = () => {
 
   // My work window mapped onto HIS axis + how much lands in his awake time.
   const awakeSegs = clampSegs(wakeM, sleepM);
-  const workSegs = clampSegs(workStart * 60 + diffMin, workEnd * 60 + diffMin);
+  const workSegs = clampSegs(workStartM + diffMin, workEndM + diffMin);
   const sharedMin = workSegs.reduce((s, w) => s + awakeSegs.reduce((x, a) => x + segOverlap(w, a), 0), 0);
-  const workLenH = ((workEnd - workStart) % 24 + 24) % 24 || 24;
+  const workLenM = ((workEndM - workStartM) % 1440 + 1440) % 1440 || 1440;
   const sharedH = Math.round((sharedMin / 60) * 10) / 10;
-  const sharedTxt = sharedMin >= workLenH * 60
+  const sharedTxt = sharedMin >= workLenM
     ? 'all while they\'re awake'
-    : `${sharedH}h shared, ${Math.round(((workLenH * 60 - sharedMin) / 60) * 10) / 10}h while they're out`;
+    : `${sharedH}h shared, ${Math.round(((workLenM - sharedMin) / 60) * 10) / 10}h while they're out`;
 
   // His "usually online" window on his axis → status + your-tz translation.
-  const onlineStart = Math.min(23, Math.max(0, values.friendOnlineStart ?? 17));
-  const onlineEnd = Math.min(23, Math.max(0, values.friendOnlineEnd ?? 23));
-  const onlineSegs = clampSegs(onlineStart * 60, onlineEnd * 60);
+  const onlineSegs = clampSegs(onlineStartM, onlineEndM);
   const isOnlineNow = onlineSegs.some((s) => their.mins >= s.from && their.mins < s.to);
   const untilOnline = isOnlineNow ? 0 : (() => {
     // minutes until the next online-segment start on his axis
@@ -152,8 +184,8 @@ const WorldTimeWidget = () => {
   })();
   const uoH = Math.floor(untilOnline / 60), uoM = untilOnline % 60;
   // His online window translated to your timezone + where it meets your work.
-  const onlineMine = clampSegs(onlineStart * 60 - diffMin, onlineEnd * 60 - diffMin);
-  const workMine = clampSegs(workStart * 60, workEnd * 60);
+  const onlineMine = clampSegs(onlineStartM - diffMin, onlineEndM - diffMin);
+  const workMine = clampSegs(workStartM, workEndM);
   const catchSegs = onlineMine.flatMap((o) =>
     workMine.map((w) => ({ from: Math.max(o.from, w.from), to: Math.min(o.to, w.to) }))
       .filter((s) => s.to > s.from));
@@ -163,6 +195,97 @@ const WorldTimeWidget = () => {
       <div className="flex items-center gap-2 mb-3">
         <Globe2 className="w-4 h-4 text-primary-500" />
         <h3 className="text-sm font-bold text-gray-900 dark:text-white">World Time</h3>
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setFriendsOpen((o) => !o)}
+            title="Friend profiles"
+            className={`flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-md transition-colors ${friendsOpen ? 'bg-primary-100 dark:bg-primary-900/40 text-primary-600 dark:text-primary-300' : 'bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400 hover:text-primary-600 dark:hover:text-primary-300'}`}
+          >
+            <Users className="w-3 h-3" />{fName} ▾
+          </button>
+          {friendsOpen && (
+            <div className="absolute left-0 top-7 z-[85] w-72 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-2xl p-3">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-1.5">Friend profiles</div>
+              <div className="space-y-1 max-h-32 overflow-y-auto scrollbar-3d">
+                {friends.map((f, i) => (
+                  <div key={`${f.name}-${i}`} className={`flex items-center gap-2 px-1.5 py-1 rounded-lg ${i === activeIdx ? 'bg-primary-50 dark:bg-primary-900/20' : ''}`}>
+                    <button type="button" onClick={() => setSetting('activeFriend', i)} className="flex-1 min-w-0 text-left">
+                      <span className={`block text-xs font-medium truncate ${i === activeIdx ? 'text-primary-700 dark:text-primary-300' : 'text-gray-700 dark:text-gray-200'}`}>{f.name}</span>
+                      <span className="block text-[10px] text-gray-400 truncate">{f.zone?.split('/').pop()?.replace('_', ' ')}{f.observed?.length ? ` · ${f.observed.length} sightings` : ''}</span>
+                    </button>
+                    <button type="button" onClick={() => setFriendDraft({ idx: i, ...f })} className="text-gray-400 hover:text-primary-500 shrink-0" title="Edit"><Pencil className="w-3 h-3" /></button>
+                    <button type="button" onClick={() => setSetting('friends', friends.filter((_, j) => j !== i))} className="text-gray-400 hover:text-red-500 shrink-0" title="Remove"><X className="w-3 h-3" /></button>
+                  </div>
+                ))}
+                {friends.length === 0 && <p className="text-[11px] text-gray-400 py-2 text-center">No profiles — add one below.</p>}
+              </div>
+              {friendDraft ? (
+                <div className="mt-2 border-t border-gray-100 dark:border-gray-700 pt-2 space-y-1.5">
+                  <input
+                    value={friendDraft.name || ''}
+                    onChange={(e) => setFriendDraft({ ...friendDraft, name: e.target.value })}
+                    placeholder="Name"
+                    className="w-full px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 focus:border-primary-500 focus:outline-none"
+                  />
+                  <select
+                    value={friendDraft.zone || friendZone}
+                    onChange={(e) => setFriendDraft({ ...friendDraft, zone: e.target.value })}
+                    className="w-full px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100"
+                  >
+                    {TZ_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                  {[['wakeM', 'Wakes'], ['sleepM', 'Sleeps'], ['onlineStartM', 'Online from'], ['onlineEndM', 'Online until']].map(([k, lbl]) => (
+                    <div key={k} className="flex items-center justify-between">
+                      <span className="text-[11px] text-gray-500 dark:text-gray-400">{lbl}</span>
+                      <QuickTimePicker value={friendDraft[k] ?? 0} onChange={(m) => setFriendDraft({ ...friendDraft, [k]: m })} format24={is24h} />
+                    </div>
+                  ))}
+                  <div className="pt-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] text-gray-500 dark:text-gray-400">Seen online (drives the estimate)</span>
+                      <button
+                        type="button"
+                        onClick={() => setFriendDraft({ ...friendDraft, observed: [...(friendDraft.observed || []), { from: friendDraft.onlineStartM ?? 1020, to: friendDraft.onlineEndM ?? 1380 }] })}
+                        className="text-[10px] font-semibold text-primary-500"
+                      >+ range</button>
+                    </div>
+                    {(friendDraft.observed || []).map((o, i) => (
+                      <div key={`${o.from}-${o.to}-${i}`} className="flex items-center justify-between gap-1 py-0.5">
+                        <QuickTimePicker value={o.from} onChange={(m) => setFriendDraft({ ...friendDraft, observed: friendDraft.observed.map((x, j) => j === i ? { ...x, from: m } : x) })} format24={is24h} />
+                        <span className="text-gray-400 text-[10px]">–</span>
+                        <QuickTimePicker value={o.to} onChange={(m) => setFriendDraft({ ...friendDraft, observed: friendDraft.observed.map((x, j) => j === i ? { ...x, to: m } : x) })} format24={is24h} />
+                        <button type="button" onClick={() => setFriendDraft({ ...friendDraft, observed: friendDraft.observed.filter((_, j) => j !== i) })} className="text-gray-400 hover:text-red-500"><X className="w-3 h-3" /></button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex gap-1.5 pt-1">
+                    <button
+                      type="button"
+                      disabled={!(friendDraft.name || '').trim()}
+                      onClick={() => {
+                        const next = [...friends];
+                        const entry = { name: friendDraft.name.trim(), zone: friendDraft.zone, wakeM: friendDraft.wakeM, sleepM: friendDraft.sleepM, onlineStartM: friendDraft.onlineStartM, onlineEndM: friendDraft.onlineEndM, observed: friendDraft.observed || [] };
+                        if (friendDraft.idx >= 0) next[friendDraft.idx] = entry; else next.push(entry);
+                        setSetting('friends', next);
+                        setSetting('activeFriend', friendDraft.idx >= 0 ? friendDraft.idx : next.length - 1);
+                        setFriendDraft(null);
+                      }}
+                      className="flex-1 py-1.5 rounded-lg text-xs font-semibold bg-primary-600 text-white disabled:opacity-50"
+                    >{friendDraft.idx >= 0 ? 'Save' : 'Add friend'}</button>
+                    <button type="button" onClick={() => setFriendDraft(null)} className="px-3 py-1.5 rounded-lg text-xs text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700">Cancel</button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setFriendDraft({ idx: -1, name: '', zone: 'Europe/Vienna', wakeM, sleepM, onlineStartM, onlineEndM, observed: [] })}
+                  className="mt-2 w-full py-1.5 rounded-lg text-xs font-semibold text-primary-600 dark:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/30"
+                >+ Add a friend</button>
+              )}
+            </div>
+          )}
+        </div>
         <button
           type="button"
           onClick={() => setSetting('format', is24h ? '12h' : '24h')}
@@ -180,7 +303,7 @@ const WorldTimeWidget = () => {
           chip={<WidgetSettingsButton widgetId="world-time" fields={['myName', 'myZone', 'myWorkStart', 'myWorkEnd', 'format']} />}
         />
         <ClockCard
-          name={friendName} c={their} align="text-right"
+          name={fName} c={their} align="text-right"
           chip={<WidgetSettingsButton widgetId="world-time" fields={['friendName', 'friendZone', 'wakeHour', 'sleepHour', 'friendOnlineStart', 'friendOnlineEnd']} />}
         />
       </div>
@@ -188,7 +311,7 @@ const WorldTimeWidget = () => {
       {/* Their 24h — awake window with the now-marker */}
       <div className="mt-3">
         <div className="flex justify-between text-[9px] font-medium text-gray-400 mb-1 px-0.5">
-          <span>{friendName}'s day</span>
+          <span>{fName}'s day</span>
           <span>{is24h ? '0      6      12      18      24' : '12a     6a     12p     6p     12a'}</span>
         </div>
         {/* three tracks on THEIR 24h axis: awake / usually-online / my work */}
@@ -225,13 +348,14 @@ const WorldTimeWidget = () => {
           Reachable window, your time: <span className="font-semibold text-gray-700 dark:text-gray-200">{hhmm(reachStart, is24h)} – {hhmm(reachEnd, is24h)}</span>
         </div>
         <div>
-          Usually online, your time: <span className="font-semibold text-gray-700 dark:text-gray-200">{hhmm(onlineStart * 60 - diffMin, is24h)} – {hhmm(onlineEnd * 60 - diffMin, is24h)}</span>
+          {predicted ? 'Most likely online, your time' : 'Usually online, your time'}: <span className="font-semibold text-gray-700 dark:text-gray-200">{hhmm(onlineStartM - diffMin, is24h)} – {hhmm(onlineEndM - diffMin, is24h)}</span>
+          {predicted && <span className="ml-1 text-[10px] text-gray-400">(from {predicted.n} sighting{predicted.n === 1 ? '' : 's'})</span>}
           {isOnlineNow
             ? <span className="ml-1.5 font-semibold text-emerald-500">· online now</span>
             : <span className="ml-1.5">· next in ~{uoH ? `${uoH}h ` : ''}{uoM}m</span>}
         </div>
         <div>
-          Your work → their time: <span className="font-semibold text-gray-700 dark:text-gray-200">{hhmm(workStart * 60 + diffMin, is24h)} – {hhmm(workEnd * 60 + diffMin, is24h)}</span> · {sharedTxt}
+          Your work → their time: <span className="font-semibold text-gray-700 dark:text-gray-200">{hhmm(workStartM + diffMin, is24h)} – {hhmm(workEndM + diffMin, is24h)}</span> · {sharedTxt}
         </div>
         {catchSegs.length > 0 && (
           <div className="font-semibold text-indigo-500 dark:text-indigo-300">

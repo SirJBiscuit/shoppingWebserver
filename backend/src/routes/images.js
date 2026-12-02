@@ -58,13 +58,22 @@ router.post('/upload', authenticateToken, upload.single('image'), async (req, re
     // Create thumbnail
     // Custom item icons normalize to a fixed 128×128 PNG — small, uniform,
     // and fast to render inside list rows. Thumbnail reuses it.
-    const imageBuffer = isIcon
-      ? await sharp(req.file.buffer).resize(128, 128, { fit: 'cover' }).png().toBuffer()
-      : req.file.buffer;
-    const thumbnailBuffer = isIcon ? imageBuffer : await sharp(req.file.buffer)
-      .resize(300, 300, { fit: 'inside' })
-      .jpeg({ quality: 80 })
-      .toBuffer();
+    // sharp can't decode some client formats (HEIC, some SVGs) — fall back
+    // to storing the original rather than failing the whole upload.
+    let imageBuffer, thumbnailBuffer;
+    try {
+      imageBuffer = isIcon
+        ? await sharp(req.file.buffer).resize(128, 128, { fit: 'cover' }).png().toBuffer()
+        : req.file.buffer;
+      thumbnailBuffer = isIcon ? imageBuffer : await sharp(req.file.buffer)
+        .resize(300, 300, { fit: 'inside' })
+        .jpeg({ quality: 80 })
+        .toBuffer();
+    } catch (sharpErr) {
+      console.warn('sharp could not process upload, storing original:', sharpErr.message);
+      imageBuffer = req.file.buffer;
+      thumbnailBuffer = req.file.buffer;
+    }
 
     const thumbnailFilename = `thumb_${filename}`;
 
@@ -285,6 +294,14 @@ router.delete('/:id', authenticateToken, async (req, res) => {
     console.error('Delete image error:', error);
     res.status(500).json({ error: 'Failed to delete image' });
   }
+});
+
+// Multer/fileFilter errors (oversized, non-image) reach Express as bare 500s
+// without a handler — return JSON with the actual reason instead.
+router.use((err, req, res, next) => {
+  if (!err) return next();
+  const isClientErr = err instanceof multer.MulterError || /Only image files/.test(err.message);
+  res.status(isClientErr ? 400 : 500).json({ error: err.message || 'Upload failed' });
 });
 
 module.exports = router;
