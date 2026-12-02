@@ -208,6 +208,19 @@ const server = app.listen(PORT, '0.0.0.0', async () => {
   // Run migrations after server starts
   await runMigrations();
 
+  // Feature wiki → flag registry sync: every wiki entry gets a flag row so
+  // every documented feature is flaggable. Runs after migrations so the
+  // state/wiki_key columns exist.
+  try {
+    const { syncWikiFlags } = require('./services/featureRegistry');
+    const result = await syncWikiFlags(require('./database/db'));
+    if (result.created || result.linked) {
+      console.log(`Feature registry sync: ${result.created} flags created, ${result.linked} linked to wiki entries`);
+    }
+  } catch (error) {
+    console.error('❌ Feature registry sync failed:', error.message);
+  }
+
   // Restore active IP bans written before the last restart
   ipGuard.loadBans();
 

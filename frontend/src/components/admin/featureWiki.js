@@ -100,9 +100,15 @@ export const FEATURE_WIKI = [
   },
   {
     id: 'feature-flags', cat: 'Personalization', title: 'Feature flags & limits',
-    what: 'Per-user feature gating and resource limits (pin quotas, storage caps, etc.).',
-    how: ['/api/features/flags + /features/limits; frontend hasFeature() returns true by default when no row exists.'],
-    tips: ['Use flags to roll features to beta testers first, or gate premium-tier features later.'],
+    what: 'Unified feature gating — every feature has a lifecycle state, tier requirement and optional per-user/group overrides. Managed right here in the wiki Flags tab.',
+    how: [
+      'States: disabled (off for everyone), admin_testing (admins only), beta (admins + testers), live (everyone at tier), premium (tier-gated), deprecated (admins only, sunsetting).',
+      'Overrides grant or deny a flag to a specific user or group (admins, beta_testers, premium_users, free_users, guests) — deny beats allow, overrides beat the state gate.',
+      'Premium setup is one checkbox + a tier select; premium_config holds extra settings.',
+      'requireFeature(key) middleware enforces flags server-side; every change writes to the audit log.',
+      'Every wiki entry auto-syncs to a flag row — the registry in services/featureRegistry.js.',
+    ],
+    tips: ['Flip a wiki entry to admin_testing to preview work-in-progress without hiding the docs.', 'Overrides work even while a flag is disabled — grant access to one user for live debugging.'],
   },
   {
     id: 'cosmetics', cat: 'Personalization', title: 'Cosmetics & themes',

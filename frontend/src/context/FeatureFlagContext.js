@@ -24,6 +24,10 @@ export const FeatureFlagProvider = ({ children }) => {
       // Set defaults for logged out users
       setLoading(false);
     }
+    // Admin flag edits dispatch features:changed so the whole app re-evaluates.
+    const onChanged = () => { if (localStorage.getItem('token')) loadFeatures(); };
+    window.addEventListener('features:changed', onChanged);
+    return () => window.removeEventListener('features:changed', onChanged);
   }, []);
 
   const loadFeatures = async () => {
@@ -42,7 +46,10 @@ export const FeatureFlagProvider = ({ children }) => {
           enabled: feature.isAvailable,
           name: feature.name,
           category: feature.category,
-          minTier: feature.minTier
+          minTier: feature.minTier,
+          state: feature.state,
+          isPremium: feature.isPremium === true,
+          wikiKey: feature.wikiKey,
         };
       });
 
