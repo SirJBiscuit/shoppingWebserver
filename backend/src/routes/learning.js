@@ -1,6 +1,7 @@
 const express = require('express');
 const db = require('../database/db');
 const { authenticateToken, isAdmin } = require('../middleware/auth');
+const { insightsForUser } = require('../services/learningInsights');
 
 const router = express.Router();
 router.use(authenticateToken);
@@ -14,8 +15,25 @@ const KIND_RE = /^[a-z0-9][a-z0-9._-]{0,39}$/;
 // ============================================================================
 
 const loadSettings = async () => {
-  const r = await db.query('SELECT enabled, disabled_kinds, retention_days, collect_payloads FROM learning_settings WHERE id = TRUE');
-  return r.rows[0] || { enabled: true, disabled_kinds: [], retention_days: 90, collect_payloads: true };
+  const r = await db.query(
+    `SELECT enabled, disabled_kinds, retention_days, collect_payloads,
+            sample_rate, track_admins, track_beta, track_users
+     FROM learning_settings WHERE id = TRUE`
+  );
+  return r.rows[0] || {
+    enabled: true, disabled_kinds: [], retention_days: 90, collect_payloads: true,
+    sample_rate: 100, track_admins: true, track_beta: true, track_users: true,
+  };
+};
+
+// Admin audit trail — every settings change / data purge is recorded.
+const audit = async (adminId, action, detail = {}) => {
+  try {
+    await db.query(
+      'INSERT INTO learning_admin_audit (admin_id, action, detail) VALUES ($1, $2, $3)',
+      [adminId, action, JSON.stringify(detail)]
+    );
+  } catch { /* auditing must never break the action it records */ }
 };
 
 const kindParams = (req) => {
@@ -52,6 +70,21 @@ router.post('/events', async (req, res) => {
   try {
     const settings = await loadSettings();
     if (!settings.enabled) return res.json({ stored: 0, disabled: true });
+
+    // Per-user opt-out + per-group tracking gates + deterministic sampling.
+    const u = await db.query(
+      `SELECT u.is_admin, u.is_beta_tester, COALESCE(p.opted_out, FALSE) AS opted_out
+       FROM users u LEFT JOIN user_learning_prefs p ON p.user_id = u.id
+       WHERE u.id = $1`,
+      [req.user.id]
+    );
+    const row = u.rows[0] || {};
+    if (row.opted_out) return res.json({ stored: 0, optedOut: true });
+    if (row.is_admin && !settings.track_admins) return res.json({ stored: 0, gated: 'admins' });
+    if (row.is_beta_tester && !settings.track_beta) return res.json({ stored: 0, gated: 'beta' });
+    if (!row.is_admin && !row.is_beta_tester && !settings.track_users) return res.json({ stored: 0, gated: 'users' });
+    const rate = Math.min(Math.max(Number(settings.sample_rate) || 100, 1), 100);
+    if ((req.user.id % 100) >= rate) return res.json({ stored: 0, sampled: true });
 
     const disabled = new Set(settings.disabled_kinds || []);
     const list = Array.isArray(req.body?.events) ? req.body.events.slice(0, 50) : [];
@@ -148,6 +181,44 @@ router.delete('/events', async (req, res) => {
   }
 });
 
+// GET /api/learning/preferences — current user's tracking preference
+router.get('/preferences', async (req, res) => {
+  try {
+    const r = await db.query('SELECT opted_out FROM user_learning_prefs WHERE user_id = $1', [req.user.id]);
+    res.json({ optedOut: r.rows[0]?.opted_out === true });
+  } catch {
+    res.status(500).json({ error: 'Failed to load preferences' });
+  }
+});
+
+// PUT /api/learning/preferences { optedOut } — per-user tracking opt-out
+router.put('/preferences', async (req, res) => {
+  try {
+    const optedOut = req.body?.optedOut === true;
+    await db.query(
+      `INSERT INTO user_learning_prefs (user_id, opted_out, updated_at)
+       VALUES ($1, $2, NOW())
+       ON CONFLICT (user_id) DO UPDATE SET opted_out = $2, updated_at = NOW()`,
+      [req.user.id, optedOut]
+    );
+    res.json({ optedOut });
+  } catch {
+    res.status(500).json({ error: 'Failed to save preferences' });
+  }
+});
+
+// GET /api/learning/insights — learned profile for the current user.
+// Other frontend features (World Time, suggestions, schedulers) consume
+// this; backend handlers can require services/learningInsights directly.
+router.get('/insights', async (req, res) => {
+  try {
+    const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 365);
+    res.json(await insightsForUser(req.user.id, days));
+  } catch {
+    res.status(500).json({ error: 'Failed to load insights' });
+  }
+});
+
 // ============================================================================
 // Admin analytics + controls
 // ============================================================================
@@ -168,12 +239,20 @@ router.put('/admin/settings', isAdmin, async (req, res) => {
       .map(String).filter((k) => KIND_RE.test(k)).slice(0, 100);
     const retentionDays = Math.min(Math.max(parseInt(req.body?.retentionDays, 10) || 90, 1), 365);
     const collectPayloads = req.body?.collectPayloads !== false;
+    const sampleRate = Math.min(Math.max(parseInt(req.body?.sampleRate, 10) || 100, 1), 100);
+    const trackAdmins = req.body?.trackAdmins !== false;
+    const trackBeta = req.body?.trackBeta !== false;
+    const trackUsers = req.body?.trackUsers !== false;
     await db.query(
       `UPDATE learning_settings
-       SET enabled = $1, disabled_kinds = $2, retention_days = $3, collect_payloads = $4, updated_at = NOW()
+       SET enabled = $1, disabled_kinds = $2, retention_days = $3, collect_payloads = $4,
+           sample_rate = $5, track_admins = $6, track_beta = $7, track_users = $8, updated_at = NOW()
        WHERE id = TRUE`,
-      [enabled, disabledKinds, retentionDays, collectPayloads]
+      [enabled, disabledKinds, retentionDays, collectPayloads, sampleRate, trackAdmins, trackBeta, trackUsers]
     );
+    await audit(req.user.id, 'settings.update', {
+      enabled, disabledKinds, retentionDays, collectPayloads, sampleRate, trackAdmins, trackBeta, trackUsers,
+    });
     res.json(await loadSettings());
   } catch (error) {
     console.error('Learning settings save failed:', error);
@@ -357,6 +436,67 @@ router.get('/admin/errors', isAdmin, async (req, res) => {
   }
 });
 
+// GET /api/learning/admin/heatmap?days=30&group=all|beta|admin|user
+// — 7×24 activity grid in each user's own timezone.
+router.get('/admin/heatmap', isAdmin, async (req, res) => {
+  try {
+    const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 365);
+    const group = String(req.query.group || 'all');
+    if (!['all', 'beta', 'admin', 'user'].includes(group)) return res.status(400).json({ error: 'Invalid group' });
+    const userId = parseInt(req.query.userId, 10);
+    const result = await db.query(
+      `SELECT e.client_tz, e.created_at
+       FROM user_learning_events e JOIN users u ON u.id = e.user_id
+       WHERE e.created_at >= NOW() - ($1::int * INTERVAL '1 day')
+         AND ($2::text = 'all'
+              OR ($2 = 'beta' AND u.is_beta_tester)
+              OR ($2 = 'admin' AND u.is_admin)
+              OR ($2 = 'user' AND NOT u.is_admin AND NOT u.is_beta_tester))
+         AND ($3::int IS NULL OR e.user_id = $3)
+       LIMIT 20000`,
+      [days, group, Number.isInteger(userId) && userId > 0 ? userId : null]
+    );
+    const grid = Array.from({ length: 7 }, () => Array(24).fill(0));
+    let peak = 0;
+    for (const row of result.rows) {
+      const part = localParts(row.created_at, row.client_tz);
+      const d = Number(part.day); const h = Number(part.hour);
+      grid[d][h] += 1;
+      if (grid[d][h] > peak) peak = grid[d][h];
+    }
+    res.json({ grid, peak, events: result.rows.length });
+  } catch (error) {
+    console.error('Admin heatmap failed:', error);
+    res.status(500).json({ error: 'Failed to load heatmap' });
+  }
+});
+
+// GET /api/learning/admin/audit — who changed tracking settings / purged data
+router.get('/admin/audit', isAdmin, async (_req, res) => {
+  try {
+    const result = await db.query(
+      `SELECT a.id, a.action, a.detail, a.created_at, u.username
+       FROM learning_admin_audit a LEFT JOIN users u ON u.id = a.admin_id
+       ORDER BY a.created_at DESC LIMIT 100`
+    );
+    res.json(result.rows);
+  } catch {
+    res.status(500).json({ error: 'Failed to load audit log' });
+  }
+});
+
+// GET /api/learning/admin/insights/:userId — learned profile for any user
+router.get('/admin/insights/:userId', isAdmin, async (req, res) => {
+  try {
+    const userId = parseInt(req.params.userId, 10);
+    if (!Number.isInteger(userId)) return res.status(400).json({ error: 'Invalid user' });
+    const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 365);
+    res.json(await insightsForUser(userId, days));
+  } catch {
+    res.status(500).json({ error: 'Failed to load insights' });
+  }
+});
+
 router.delete('/admin/events', isAdmin, async (req, res) => {
   try {
     const clauses = [];
@@ -372,6 +512,7 @@ router.delete('/admin/events', isAdmin, async (req, res) => {
     }
     if (!clauses.length) return res.status(400).json({ error: 'userId or kind is required' });
     const result = await db.query(`DELETE FROM user_learning_events WHERE ${clauses.join(' AND ')}`, params);
+    await audit(req.user.id, 'events.delete', { kind: kind || null, userId: Number.isInteger(userId) ? userId : null, deleted: result.rowCount });
     res.json({ deleted: result.rowCount });
   } catch (error) {
     console.error('Admin learning delete failed:', error);

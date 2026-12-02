@@ -5,6 +5,8 @@ import './styles/mobile.css';
 import './styles/optimization.css';
 import './styles/tutorial.css';
 import './styles/scrollbar.css';
+import './styles/controls3d.css';
+import './utils/stepperInputs';
 import App from './App';
 import { installSessionGuard } from './services/sessionGuard';
 import { installErrorReporter } from './utils/errorReporter';

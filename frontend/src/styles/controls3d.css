@@ -1,0 +1,315 @@
+/* ============================================================
+   3D CONTROLS — global custom form chrome.
+   Every native checkbox/radio/select/number input in the app gets
+   Listzy's 3D treatment automatically. Escape hatches:
+     data-native  on an element → skip the restyle
+   Number spinners are injected by utils/stepperInputs.js.
+   ============================================================ */
+
+/* ---- 3D animated checkbox ------------------------------------------------ */
+input[type="checkbox"]:not([data-native]) {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  width: 1.15rem;
+  height: 1.15rem;
+  flex-shrink: 0;
+  border-radius: 0.375rem;
+  border: 1.5px solid #cbd5e1;
+  background: linear-gradient(180deg, #ffffff 0%, #e2e8f0 100%);
+  box-shadow:
+    inset 0 1px 2px rgb(15 23 42 / 0.08),
+    inset 0 -1px 0 rgb(255 255 255 / 0.9),
+    0 2px 4px rgb(15 23 42 / 0.12);
+  cursor: pointer;
+  vertical-align: -0.22em;
+  transition: transform 0.15s ease, box-shadow 0.15s ease,
+              background 0.2s ease, border-color 0.2s ease;
+}
+
+input[type="checkbox"]:not([data-native]):hover {
+  transform: translateY(-1px);
+  border-color: #94a3b8;
+  box-shadow:
+    inset 0 1px 2px rgb(15 23 42 / 0.08),
+    inset 0 -1px 0 rgb(255 255 255 / 0.9),
+    0 4px 8px rgb(15 23 42 / 0.16);
+}
+
+input[type="checkbox"]:not([data-native]):active {
+  transform: translateY(1px);
+  box-shadow:
+    inset 0 2px 4px rgb(15 23 42 / 0.18),
+    0 1px 2px rgb(15 23 42 / 0.08);
+}
+
+input[type="checkbox"]:not([data-native])::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 47%;
+  width: 0.32rem;
+  height: 0.58rem;
+  border-right: 2.2px solid #fff;
+  border-bottom: 2.2px solid #fff;
+  transform: translate(-50%, -50%) rotate(45deg) scale(0);
+  transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.25));
+}
+
+input[type="checkbox"]:not([data-native]):checked {
+  border-color: #0369a1;
+  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 55%, #0369a1 100%);
+  box-shadow:
+    inset 0 2px 3px rgb(0 0 0 / 0.18),
+    inset 0 -2px 0 rgb(255 255 255 / 0.22),
+    0 2px 8px rgb(2 132 199 / 0.45);
+}
+
+input[type="checkbox"]:not([data-native]):checked::after {
+  transform: translate(-50%, -50%) rotate(45deg) scale(1);
+}
+
+input[type="checkbox"]:not([data-native]):indeterminate {
+  border-color: #0369a1;
+  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 55%, #0369a1 100%);
+}
+
+input[type="checkbox"]:not([data-native]):indeterminate::after {
+  width: 0.55rem;
+  height: 0;
+  border-right: none;
+  border-bottom: 2.5px solid #fff;
+  transform: translate(-50%, -50%) rotate(0deg) scale(1);
+}
+
+input[type="checkbox"]:not([data-native]):focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+input[type="checkbox"]:not([data-native]):disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.dark input[type="checkbox"]:not([data-native]) {
+  border-color: #475569;
+  background: linear-gradient(180deg, #334155 0%, #1e293b 100%);
+  box-shadow:
+    inset 0 1px 2px rgb(0 0 0 / 0.35),
+    inset 0 -1px 0 rgb(255 255 255 / 0.06),
+    0 2px 4px rgb(0 0 0 / 0.35);
+}
+
+.dark input[type="checkbox"]:not([data-native]):hover {
+  border-color: #64748b;
+  box-shadow:
+    inset 0 1px 2px rgb(0 0 0 / 0.35),
+    inset 0 -1px 0 rgb(255 255 255 / 0.06),
+    0 4px 8px rgb(0 0 0 / 0.45);
+}
+
+.dark input[type="checkbox"]:not([data-native]):checked,
+.dark input[type="checkbox"]:not([data-native]):indeterminate {
+  border-color: #0ea5e9;
+  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 55%, #0369a1 100%);
+  box-shadow:
+    inset 0 2px 3px rgb(0 0 0 / 0.3),
+    inset 0 -2px 0 rgb(255 255 255 / 0.2),
+    0 2px 10px rgb(14 165 233 / 0.4);
+}
+
+/* ---- 3D radio ------------------------------------------------------------ */
+input[type="radio"]:not([data-native]) {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  width: 1.15rem;
+  height: 1.15rem;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1.5px solid #cbd5e1;
+  background: linear-gradient(180deg, #ffffff 0%, #e2e8f0 100%);
+  box-shadow:
+    inset 0 1px 2px rgb(15 23 42 / 0.08),
+    inset 0 -1px 0 rgb(255 255 255 / 0.9),
+    0 2px 4px rgb(15 23 42 / 0.12);
+  cursor: pointer;
+  vertical-align: -0.22em;
+  transition: transform 0.15s ease, box-shadow 0.15s ease,
+              background 0.2s ease, border-color 0.2s ease;
+}
+
+input[type="radio"]:not([data-native]):hover {
+  transform: translateY(-1px);
+  border-color: #94a3b8;
+}
+
+input[type="radio"]:not([data-native])::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #7dd3fc, #0284c7 70%);
+  box-shadow: inset 0 -1px 1px rgb(0 0 0 / 0.25), 0 1px 2px rgb(2 132 199 / 0.5);
+  transform: translate(-50%, -50%) scale(0);
+  transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+input[type="radio"]:not([data-native]):checked {
+  border-color: #0284c7;
+  box-shadow:
+    inset 0 2px 4px rgb(15 23 42 / 0.15),
+    inset 0 -1px 0 rgb(255 255 255 / 0.9),
+    0 2px 8px rgb(2 132 199 / 0.35);
+}
+
+input[type="radio"]:not([data-native]):checked::after {
+  transform: translate(-50%, -50%) scale(1);
+}
+
+input[type="radio"]:not([data-native]):focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+input[type="radio"]:not([data-native]):disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.dark input[type="radio"]:not([data-native]) {
+  border-color: #475569;
+  background: linear-gradient(180deg, #334155 0%, #1e293b 100%);
+  box-shadow:
+    inset 0 1px 2px rgb(0 0 0 / 0.35),
+    inset 0 -1px 0 rgb(255 255 255 / 0.06),
+    0 2px 4px rgb(0 0 0 / 0.35);
+}
+
+.dark input[type="radio"]:not([data-native]):checked {
+  border-color: #0ea5e9;
+}
+
+/* ---- custom select arrow -------------------------------------------------- */
+select:not([multiple]):not([data-native]) {
+  -webkit-appearance: none;
+  appearance: none;
+  background-image: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 8"><path d="M1.5 1.5 6 6l4.5-4.5" fill="none" stroke="%2364748b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>');
+  background-repeat: no-repeat;
+  background-position: right 0.6rem center;
+  background-size: 0.7rem;
+  padding-right: 2rem;
+}
+
+.dark select:not([multiple]):not([data-native]) {
+  background-image: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 8"><path d="M1.5 1.5 6 6l4.5-4.5" fill="none" stroke="%2394a3b8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>');
+}
+
+/* ---- number inputs: native spinners off, custom 3D steppers --------------- */
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.num3d-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+}
+
+.num3d-wrap > input[type="number"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  padding-right: 1.45rem !important;
+}
+
+.num3d-steppers {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 2;
+}
+
+.num3d-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.05rem;
+  height: 0.68rem;
+  padding: 0;
+  border-radius: 0.25rem;
+  border: 1px solid #94a3b8;
+  background: linear-gradient(180deg, #ffffff 0%, #cbd5e1 100%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.9),
+    0 1px 2px rgb(15 23 42 / 0.18);
+  color: #475569;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
+}
+
+.num3d-btn:hover {
+  background: linear-gradient(180deg, #ffffff 0%, #e2e8f0 100%);
+  color: #0f172a;
+}
+
+.num3d-btn:active {
+  transform: translateY(1px);
+  box-shadow:
+    inset 0 1px 2px rgb(15 23 42 / 0.2),
+    0 0 1px rgb(15 23 42 / 0.15);
+}
+
+.num3d-btn svg {
+  width: 0.55rem;
+  height: 0.55rem;
+  pointer-events: none;
+}
+
+.dark .num3d-btn {
+  border-color: #475569;
+  background: linear-gradient(180deg, #334155 0%, #1e293b 100%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.08),
+    0 1px 2px rgb(0 0 0 / 0.4);
+  color: #cbd5e1;
+}
+
+.dark .num3d-btn:hover {
+  background: linear-gradient(180deg, #3f4c63 0%, #273449 100%);
+  color: #f1f5f9;
+}
+
+.dark .num3d-btn:active {
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.5);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  input[type="checkbox"]:not([data-native])::after,
+  input[type="radio"]:not([data-native])::after,
+  input[type="checkbox"]:not([data-native]),
+  input[type="radio"]:not([data-native]),
+  .num3d-btn {
+    transition: none;
+  }
+}
