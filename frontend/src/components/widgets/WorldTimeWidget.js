@@ -60,6 +60,13 @@ const toMins = (v, dfltH) => {
   if (!Number.isFinite(n)) return dfltH * 60;
   return n <= 24 ? n * 60 : Math.min(1439, n);
 };
+// Sightings store {date, start, dur} — start + how long it lasted.
+// Legacy {from,to} entries still read via these accessors.
+const obsStart = (o) => (Number.isFinite(o?.start) ? o.start : o?.from);
+const obsEnd = (o) => (Number.isFinite(o?.start) && Number.isFinite(o?.dur) ? o.start + o.dur : o?.to);
+const DURATIONS = [15, 30, 45, 60, 90, 120, 180, 240, 300, 360, 480, 600, 720];
+const durLabel = (m) => (m < 60 ? `${m}m` : m % 60 ? `${Math.floor(m / 60)}h${m % 60}m` : `${m / 60}h`);
+
 const median = (arr) => {
   const s = arr.slice().sort((a, b) => a - b);
   return s[Math.floor((s.length - 1) / 2)];
@@ -113,13 +120,13 @@ const WorldTimeWidget = () => {
   const wakeM = friend?.wakeM ?? toMins(values.wakeHour, 7);
   const sleepM = friend?.sleepM ?? toMins(values.sleepHour, 23);
   const observed = Array.isArray(friend?.observed)
-    ? friend.observed.filter((o) => Number.isFinite(o?.from) && Number.isFinite(o?.to))
+    ? friend.observed.filter((o) => Number.isFinite(obsStart(o)) && Number.isFinite(obsEnd(o)))
     : [];
   // Predicted window = median of observed on/off times. Dated sightings
   // older than 3 weeks stop counting — the estimate tracks recent habits.
   const recent = observed.filter((o) => !o.date || (Date.now() - new Date(o.date).getTime()) <= 21 * 86400e3);
   const predicted = recent.length
-    ? { from: median(recent.map((o) => o.from)), to: median(recent.map((o) => o.to)), n: recent.length }
+    ? { from: median(recent.map(obsStart)), to: median(recent.map(obsEnd)), n: recent.length }
     : null;
   const onlineStartM = predicted ? predicted.from : (friend?.onlineStartM ?? toMins(values.friendOnlineStart, 17));
   const onlineEndM = predicted ? predicted.to : (friend?.onlineEndM ?? toMins(values.friendOnlineEnd, 23));
@@ -209,10 +216,10 @@ const WorldTimeWidget = () => {
     if (d <= -720) d += 1440;
     if (d > 720) d -= 1440;
     const obs = Array.isArray(f.observed)
-      ? f.observed.filter((o) => !o.date || (Date.now() - new Date(o.date).getTime()) <= 21 * 86400e3)
+      ? f.observed.filter((o) => Number.isFinite(obsStart(o)) && Number.isFinite(obsEnd(o)) && (!o.date || (Date.now() - new Date(o.date).getTime()) <= 21 * 86400e3))
       : [];
-    const onFrom = obs.length ? median(obs.map((o) => o.from)) : (f.onlineStartM ?? 1020);
-    const onTo = obs.length ? median(obs.map((o) => o.to)) : (f.onlineEndM ?? 1380);
+    const onFrom = obs.length ? median(obs.map(obsStart)) : (f.onlineStartM ?? 1020);
+    const onTo = obs.length ? median(obs.map(obsEnd)) : (f.onlineEndM ?? 1380);
     const wM = f.wakeM ?? 420, sM = f.sleepM ?? 1380;
     const awakeMine = clampSegs(wM - d, sM - d);
     const onlineP = clampSegs(onFrom - d, onTo - d);
@@ -315,6 +322,10 @@ const WorldTimeWidget = () => {
                     <div className="mt-1 max-h-40 overflow-y-auto scrollbar-3d space-y-1.5 pr-0.5">
                       {(friendDraft.observed || []).map((o, i) => {
                         const setObs = (patch) => setFriendDraft({ ...friendDraft, observed: friendDraft.observed.map((x, j) => j === i ? { ...x, ...patch } : x) });
+                        const mode = o.mode ?? 'range';
+                        const switchMode = (m) => setObs(m === 'dur'
+                          ? { mode: 'dur', start: obsStart(o) ?? 0, dur: Number.isFinite(o.dur) ? o.dur : Math.max(15, (obsEnd(o) ?? 60) - (obsStart(o) ?? 0)) }
+                          : { mode: 'range', from: obsStart(o) ?? 0, to: obsEnd(o) ?? ((obsStart(o) ?? 0) + 60) });
                         const move = (dir) => {
                           const j = i + dir;
                           if (j < 0 || j >= friendDraft.observed.length) return;
@@ -335,18 +346,48 @@ const WorldTimeWidget = () => {
                               <button type="button" onClick={() => move(1)} disabled={i === friendDraft.observed.length - 1} title="Move down" className="p-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 disabled:opacity-30"><ChevronDown className="w-3.5 h-3.5" /></button>
                               <button type="button" onClick={() => setFriendDraft({ ...friendDraft, observed: friendDraft.observed.filter((_, j) => j !== i) })} title="Remove" className="p-0.5 text-gray-400 hover:text-red-500"><X className="w-3.5 h-3.5" /></button>
                             </div>
-                            <div className="flex items-center justify-between mt-1">
-                              <QuickTimePicker value={o.from} onChange={(m) => setObs({ from: m })} format24={is24h} />
-                              <span className="text-gray-400 text-[10px] px-0.5">→</span>
-                              <QuickTimePicker value={o.to} onChange={(m) => setObs({ to: m })} format24={is24h} />
+                            <div className="flex items-center gap-1 mt-1">
+                              <span className="text-[9px] text-gray-400">log as</span>
+                              <div className="ml-auto flex rounded-md overflow-hidden border border-gray-200 dark:border-gray-600 text-[9px] font-semibold">
+                                {[['range', 'A→B'], ['dur', 'Start+len']].map(([m, lbl]) => (
+                                  <button
+                                    type="button"
+                                    key={m}
+                                    onClick={() => switchMode(m)}
+                                    className={`px-1.5 py-0.5 ${mode === m ? 'bg-primary-600 text-white' : 'text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700'}`}
+                                  >{lbl}</button>
+                                ))}
+                              </div>
                             </div>
+                            {mode === 'range' ? (
+                              <div className="mt-1">
+                                <div className="flex items-center justify-between">
+                                  <QuickTimePicker value={o.from ?? 0} onChange={(m) => setObs({ from: m })} format24={is24h} />
+                                  <span className="text-gray-400 text-[10px] px-0.5">→</span>
+                                  <QuickTimePicker value={o.to ?? 0} onChange={(m) => setObs({ to: m })} format24={is24h} />
+                                </div>
+                                {o.to > o.from && <div className="text-right text-[9px] text-gray-400 mt-0.5">lasted {durLabel(o.to - o.from)}</div>}
+                              </div>
+                            ) : (
+                              <div className="flex items-center gap-1.5 mt-1">
+                                <QuickTimePicker value={o.start ?? 0} onChange={(m) => setObs({ start: m })} format24={is24h} />
+                                <span className="text-gray-400 text-[9px] shrink-0">for</span>
+                                <select
+                                  value={o.dur ?? 120}
+                                  onChange={(e) => setObs({ dur: Number(e.target.value) })}
+                                  className="px-1.5 py-1 text-[11px] rounded-md border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200"
+                                >
+                                  {DURATIONS.map((d) => <option key={d} value={d}>{durLabel(d)}</option>)}
+                                </select>
+                              </div>
+                            )}
                           </div>
                         );
                       })}
                     </div>
                     <button
                       type="button"
-                      onClick={() => setFriendDraft({ ...friendDraft, observed: [...(friendDraft.observed || []), { date: new Date().toISOString().slice(0, 10), from: friendDraft.onlineStartM ?? 1020, to: friendDraft.onlineEndM ?? 1380 }] })}
+                      onClick={() => setFriendDraft({ ...friendDraft, observed: [...(friendDraft.observed || []), { date: new Date().toISOString().slice(0, 10), mode: 'dur', start: friendDraft.onlineStartM ?? 1020, dur: 120 }] })}
                       className="mt-1.5 w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg border border-dashed border-primary-400/60 text-[11px] font-semibold text-primary-600 dark:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/30 transition-colors"
                     >
                       <Plus className="w-3.5 h-3.5" /> Log a sighting
