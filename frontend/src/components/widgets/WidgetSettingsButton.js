@@ -106,13 +106,20 @@ const WidgetSettingsButton = ({ widgetId, fields = null, buttonClass = '' }) => 
               </label>
             ))}
           </div>
-          <button
-            type="button"
-            onClick={reset}
-            className="mt-3 w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
-          >
-            <RotateCcw className="w-3 h-3" /> Reset to defaults
-          </button>
+          <div className="mt-3 flex gap-1.5">
+            <button
+              type="button"
+              onClick={reset}
+              className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+            >
+              <RotateCcw className="w-3 h-3" /> Reset
+            </button>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              className="flex-1 py-1.5 rounded-lg text-[11px] font-semibold bg-primary-600 text-white hover:bg-primary-500 transition-colors"
+            >Done</button>
+          </div>
         </div>
       )}
     </div>

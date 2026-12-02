@@ -68,6 +68,10 @@ export const WIDGETS = [
       { key: 'sleepHour', label: 'They sleep at (their time)', type: 'time', default: 23 },
       { key: 'myWorkStart', label: 'You start work at (your time)', type: 'time', default: 9 },
       { key: 'myWorkEnd', label: 'You end work at (your time)', type: 'time', default: 17 },
+      { key: 'myWakeHour', label: 'You wake at (your time)', type: 'time', default: 7 },
+      { key: 'mySleepHour', label: 'You sleep at (your time)', type: 'time', default: 0 },
+      { key: 'myLunchStart', label: 'Lunch break starts (your time)', type: 'time', default: 12 },
+      { key: 'myLunchEnd', label: 'Lunch break ends (your time)', type: 'time', default: 13 },
       { key: 'friendOnlineStart', label: 'Usually online from (their time)', type: 'time', default: 17 },
       { key: 'friendOnlineEnd', label: 'Online until (their time)', type: 'time', default: 23 },
       { key: 'format', label: 'Time format', type: 'select', default: '12h', options: [
