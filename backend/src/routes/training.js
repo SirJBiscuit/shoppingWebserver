@@ -2,6 +2,7 @@ const express = require('express');
 const db = require('../database/db');
 const { authenticateToken, isAdmin } = require('../middleware/auth');
 const tq = require('../services/trainingQueue');
+const harvest = require('../services/trainingHarvest');
 
 const router = express.Router();
 router.use(authenticateToken);
@@ -162,15 +163,16 @@ router.put('/admin/rules/:source', isAdmin, async (req, res) => {
     const autoApprove = req.body?.autoApprove === true;
     const minConfidence = Math.min(1, Math.max(0, Number(req.body?.minConfidence) || 0.9));
     const maxPending = Math.min(Math.max(parseInt(req.body?.maxPending, 10) || 500, 10), 10000);
+    const cadence = ['off', 'daily', 'weekly'].includes(req.body?.harvestCadence) ? req.body.harvestCadence : 'off';
     const r = await db.query(
-      `INSERT INTO training_rules (source, auto_approve, min_confidence, max_pending, updated_at)
-       VALUES ($1, $2, $3, $4, NOW())
+      `INSERT INTO training_rules (source, auto_approve, min_confidence, max_pending, harvest_cadence, updated_at)
+       VALUES ($1, $2, $3, $4, $5, NOW())
        ON CONFLICT (source) DO UPDATE
-         SET auto_approve = $2, min_confidence = $3, max_pending = $4, updated_at = NOW()
+         SET auto_approve = $2, min_confidence = $3, max_pending = $4, harvest_cadence = $5, updated_at = NOW()
        RETURNING *`,
-      [source, autoApprove, minConfidence, maxPending]
+      [source, autoApprove, minConfidence, maxPending, cadence]
     );
-    await audit(req.user.id, 'training.rules', { source, autoApprove, minConfidence, maxPending });
+    await audit(req.user.id, 'training.rules', { source, autoApprove, minConfidence, maxPending, cadence });
     res.json(r.rows[0]);
   } catch (error) {
     console.error('Training rules update failed:', error);
@@ -178,57 +180,19 @@ router.put('/admin/rules/:source', isAdmin, async (req, res) => {
   }
 });
 
-// POST /api/training/admin/harvest/deals — pull candidate MDL terms out of the
-// deals/weekly-ads corpus (store names, product names, categories) into the
-// queue for review. Never writes directly into trained tables.
-router.post('/admin/harvest/deals', isAdmin, async (req, res) => {
+// POST /api/training/admin/harvest/:source — run a source's harvester now.
+router.post('/admin/harvest/:source', isAdmin, async (req, res) => {
   try {
-    const items = [];
-    const stores = await db.query(
-      `SELECT name, chain, city, state FROM store_locations WHERE name IS NOT NULL LIMIT 200`
-    );
-    stores.rows.forEach((s) => {
-      items.push({ itemType: 'mdl_term', kind: 'store', term: s.name, confidence: 0.7,
-        context: { chain: s.chain, city: s.city, state: s.state } });
-      if (s.chain && s.chain !== s.name) {
-        items.push({ itemType: 'mdl_term', kind: 'store', term: s.chain, confidence: 0.6,
-          context: { chain: true } });
-      }
-    });
-    const dealTerms = await db.query(
-      `SELECT DISTINCT item_name, category FROM store_deals
-       WHERE item_name IS NOT NULL
-         AND (valid_until IS NULL OR valid_until > NOW() - INTERVAL '60 days')
-       LIMIT 800`
-    );
-    dealTerms.rows.forEach((d) => {
-      items.push({ itemType: 'mdl_term', kind: 'item', term: d.item_name, confidence: 0.55,
-        context: { category: d.category } });
-      if (d.category) {
-        items.push({ itemType: 'mdl_term', kind: 'category', term: d.category, confidence: 0.5 });
-      }
-    });
-    const flyers = await db.query(
-      `SELECT id, scraped_data FROM store_flyers
-       WHERE week_end >= CURRENT_DATE - INTERVAL '8 weeks' AND scraped_data IS NOT NULL LIMIT 50`
-    );
-    flyers.rows.forEach((f) => {
-      const data = typeof f.scraped_data === 'string' ? JSON.parse(f.scraped_data || '[]') : f.scraped_data;
-      const list = Array.isArray(data) ? data : (Array.isArray(data?.items) ? data.items : []);
-      list.slice(0, 100).forEach((it) => {
-        const name = it?.name || it?.item_name || it?.title;
-        if (name) {
-          items.push({ itemType: 'mdl_term', kind: 'item', term: name, confidence: 0.4,
-            context: { flyer: f.id, price: it.price ?? it.sale_price ?? null } });
-        }
-      });
-    });
-    const r = await tq.enqueue(items, { source: 'deals' });
-    await audit(req.user.id, 'training.harvest.deals', r);
-    res.json({ ...r, scanned: items.length });
+    const source = String(req.params.source || '');
+    const run = new Map(Object.entries(harvest.HARVESTERS)).get(source);
+    if (!run) return res.status(400).json({ error: `No harvester for '${source}'` });
+    const r = await run();
+    await db.query('UPDATE training_rules SET last_harvest_at = NOW() WHERE source = $1', [source]);
+    await audit(req.user.id, `training.harvest.${source}`, r);
+    res.json(r);
   } catch (error) {
-    console.error('Deals harvest failed:', error);
-    res.status(500).json({ error: 'Failed to harvest deal terms' });
+    console.error('Harvest failed:', error);
+    res.status(500).json({ error: 'Harvest failed' });
   }
 });
 

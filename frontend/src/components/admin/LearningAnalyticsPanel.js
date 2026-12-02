@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
-import { Activity, BarChart3, Download, RefreshCw, Search, Trash2, Users } from 'lucide-react';
+import { Activity, BarChart3, BookOpen, ChevronDown, ChevronRight, Download, RefreshCw, Search, Trash2, Users } from 'lucide-react';
+import { KIND_GUIDE, PURPOSE_GUIDE, ARCHITECTURE_NOTES } from './learningGuide';
 import api from '../../services/api';
 import ConfirmModal from '../../limbo/modals/ConfirmModal';
 
@@ -69,6 +70,13 @@ export default function LearningAnalyticsPanel({ compact = false, view = 'analyt
   const [tqSource, setTqSource] = useState('all');
   const [tqQ, setTqQ] = useState('');
   const [tqSel, setTqSel] = useState(() => new Set());
+  const [retention, setRetention] = useState(null);
+  const [quality, setQuality] = useState(null);
+  const [health, setHealth] = useState(null);
+  const [report, setReport] = useState(null);
+  const [userDigest, setUserDigest] = useState(null);
+  const [expandedPurpose, setExpandedPurpose] = useState(null);
+  const [expandedKind, setExpandedKind] = useState(null);
   const [myPrefs, setMyPrefs] = useState({ optedOut: false });
   const [userInsights, setUserInsights] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -154,12 +162,23 @@ export default function LearningAnalyticsPanel({ compact = false, view = 'analyt
       autoApprove: patch.autoApprove ?? cur.auto_approve,
       minConfidence: patch.minConfidence ?? cur.min_confidence,
       maxPending: patch.maxPending ?? cur.max_pending,
+      harvestCadence: patch.harvestCadence ?? cur.harvest_cadence,
     }).then((r) => setTqRules((rs) => rs.map((x) => (x.source === source ? r.data : x)))).catch(() => {});
   };
 
-  const harvestDeals = async () => {
-    await api.post('/training/admin/harvest/deals').catch(() => {});
+  const harvestSource = async (source) => {
+    await api.post(`/training/admin/harvest/${source}`).catch(() => {});
     loadTraining();
+  };
+
+  const enableUnlock = async (id, enabled = true) => {
+    await api.put(`/learning/admin/unlocks/${id}`, { enabled }).catch(() => {});
+    api.get('/learning/admin/progress', { params: { days } }).then((r) => setProgress(r.data || [])).catch(() => {});
+  };
+
+  const runRollup = async () => {
+    await api.post('/learning/admin/rollup/run', { days: 14 }).catch(() => {});
+    api.get('/learning/admin/health').then((r) => setHealth(r.data)).catch(() => {});
   };
 
   // View-specific data — heatmap for analytics/cohort, audit+prefs for
@@ -169,6 +188,15 @@ export default function LearningAnalyticsPanel({ compact = false, view = 'analyt
       api.get('/learning/admin/progress', { params: { days } }).then((r) => setProgress(r.data || [])).catch(() => setProgress([]));
       api.get('/learning/admin/daily', { params: { days: 14 } }).then((r) => setDaily(r.data || [])).catch(() => setDaily([]));
       api.get('/learning/admin/mdl-cross', { params: { days } }).then((r) => setMdlCross(r.data)).catch(() => setMdlCross(null));
+      api.get('/learning/admin/retention').then((r) => setRetention(r.data)).catch(() => setRetention(null));
+      api.get('/learning/admin/insights-report', { params: { days } }).then((r) => setReport(r.data)).catch(() => setReport(null));
+    } else if (view === 'guide' || view === 'controls') {
+      api.get('/learning/admin/health').then((r) => setHealth(r.data)).catch(() => setHealth(null));
+      api.get('/learning/admin/quality', { params: { days: 14 } }).then((r) => setQuality(r.data)).catch(() => setQuality(null));
+      if (view === 'controls') {
+        api.get('/learning/admin/audit').then((r) => setAudit(r.data || [])).catch(() => {});
+        api.get('/learning/preferences').then((r) => setMyPrefs({ optedOut: r.data.optedOut })).catch(() => {});
+      }
     } else if (view === 'training') {
       loadTraining();
     } else if (view === 'analytics') {
@@ -177,9 +205,6 @@ export default function LearningAnalyticsPanel({ compact = false, view = 'analyt
     } else if (view === 'cohort') {
       api.get('/learning/admin/heatmap', { params: { days, group: 'beta' } })
         .then((r) => setHeatmap(r.data)).catch(() => setHeatmap(null));
-    } else if (view === 'controls') {
-      api.get('/learning/admin/audit').then((r) => setAudit(r.data || [])).catch(() => {});
-      api.get('/learning/preferences').then((r) => setMyPrefs({ optedOut: r.data.optedOut })).catch(() => {});
     }
   }, [view, days, userId, loadTraining]);
 
@@ -187,8 +212,11 @@ export default function LearningAnalyticsPanel({ compact = false, view = 'analyt
     if (view === 'users' && userId) {
       api.get(`/learning/admin/insights/${userId}`, { params: { days } })
         .then((r) => setUserInsights(r.data)).catch(() => setUserInsights(null));
+      api.get(`/learning/admin/user-digest/${userId}`, { params: { days } })
+        .then((r) => setUserDigest(r.data)).catch(() => setUserDigest(null));
     } else {
       setUserInsights(null);
+      setUserDigest(null);
     }
   }, [view, userId, days]);
 
@@ -481,10 +509,16 @@ export default function LearningAnalyticsPanel({ compact = false, view = 'analyt
           </div>
           <input value={tqQ} onChange={(e) => setTqQ(e.target.value)} placeholder="Search terms…"
             className="px-3 py-1.5 rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm w-36" />
-          <button type="button" onClick={harvestDeals}
-            className="px-3 py-1.5 rounded-lg bg-amber-500 text-white text-xs font-bold hover:bg-amber-600 transition"
+          <span className="text-[10px] font-bold uppercase text-gray-400">Harvest:</span>
+          <button type="button" onClick={() => harvestSource('deals')}
+            className="px-2.5 py-1.5 rounded-lg bg-amber-500 text-white text-xs font-bold hover:bg-amber-600 transition"
             title="Pull store/product/category terms from deals & weekly ads into the queue">
-            Harvest deal terms
+            Deals
+          </button>
+          <button type="button" onClick={() => harvestSource('learning')}
+            className="px-2.5 py-1.5 rounded-lg bg-violet-500 text-white text-xs font-bold hover:bg-violet-600 transition"
+            title="Mine search terms & deal views from usage data into the queue">
+            Usage
           </button>
           <button type="button" onClick={loadTraining} className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700" title="Refresh">
             <RefreshCw size={14} />
@@ -586,12 +620,46 @@ export default function LearningAnalyticsPanel({ compact = false, view = 'analyt
                   {[100, 250, 500, 1000, 2500].map((n) => <option key={n} value={n}>{n}</option>)}
                 </select>
               </label>
+              <label className="flex items-center gap-1.5 text-xs text-gray-500">
+                harvest
+                <select value={r.harvest_cadence || 'off'} onChange={(e) => saveRule(r.source, { harvestCadence: e.target.value })}
+                  className="px-1.5 py-0.5 rounded border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-xs">
+                  <option value="off">off</option>
+                  <option value="daily">daily</option>
+                  <option value="weekly">weekly</option>
+                </select>
+              </label>
+              {r.last_harvest_at && <span className="text-[10px] text-gray-400">last {new Date(r.last_harvest_at).toLocaleDateString()}</span>}
             </div>
           ))}
         </div>
       </>)}
 
       {view === 'controls' && (<>
+        {/* Learning health — proof the guardrails work */}
+        <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-900/10 p-4">
+          <div className="flex items-center justify-between mb-2">
+            <div className="font-semibold text-emerald-800 dark:text-emerald-200">Learning health</div>
+            <button type="button" onClick={runRollup}
+              className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold hover:bg-emerald-700"
+              title="Rebuild daily rollups for the last 14 days now">
+              Run rollup now
+            </button>
+          </div>
+          {health ? (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div><div className="text-lg font-bold text-gray-900 dark:text-gray-100">{health.ingest?.stored || 0}/min</div><div className="text-gray-500">events ingested</div></div>
+              <div><div className="text-lg font-bold text-gray-900 dark:text-gray-100">{health.ingest?.shed || 0}/min</div><div className="text-gray-500">passive shed</div></div>
+              <div><div className="text-lg font-bold text-gray-900 dark:text-gray-100">{health.trainingQueuePending || 0}</div><div className="text-gray-500">training pending</div></div>
+              <div><div className="text-lg font-bold text-gray-900 dark:text-gray-100">{((health.table?.bytes || 0) / 1048576).toFixed(1)} MB</div><div className="text-gray-500">{health.table?.events || 0} rows</div></div>
+              <div className="col-span-full text-[11px] text-gray-500 dark:text-gray-400">
+                Limits: {health.limits?.perUserPerMin}/min per user · {health.limits?.globalPerMin}/min global · {health.limits?.maxPayloadBytes}B payload cap
+                {health.rollup?.lastRun && ` · last rollup ${new Date(health.rollup.lastRun).toLocaleTimeString()} (${health.rollup.lastResult?.rolled || 0} rows, purged ${(health.rollup.lastResult?.passivePurged || 0) + (health.rollup.lastResult?.expiredPurged || 0)})`}
+              </div>
+            </div>
+          ) : <div className="text-sm text-gray-400">Loading health…</div>}
+        </div>
+
         <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 space-y-4">
           <div className="font-semibold text-gray-900 dark:text-gray-100">Tracking controls</div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-sm">
@@ -690,17 +758,50 @@ export default function LearningAnalyticsPanel({ compact = false, view = 'analyt
               collecting: 'bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400',
             }[p.status] || '';
             const bar = { ready: 'bg-emerald-500', warming: 'bg-amber-500', collecting: 'bg-primary-400' }[p.status];
+            const guide = PURPOSE_GUIDE[p.id];
+            const open = expandedPurpose === p.id;
             return (
               <div key={p.id} className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-3.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="font-semibold text-sm text-gray-900 dark:text-gray-100">{p.label}</div>
-                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase shrink-0 ${meta}`}>{p.status}</span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {p.enabled && <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300">on</span>}
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${meta}`}>{p.status}</span>
+                  </div>
                 </div>
-                <div className="mt-1.5 text-[11px] text-gray-500 dark:text-gray-400 leading-snug min-h-[2.6em]">{p.unlock}</div>
+                <div className="mt-1.5 text-[11px] text-gray-500 dark:text-gray-400 leading-snug">{p.unlock}</div>
                 <div className="mt-2 h-1.5 rounded-full bg-gray-100 dark:bg-gray-700 overflow-hidden">
                   <div className={`h-full rounded-full transition-all ${bar}`} style={{ width: `${p.pct}%` }} />
                 </div>
                 <div className="mt-1 text-[10px] text-gray-400">{p.pct}% · {p.usersReady} user{p.usersReady === 1 ? '' : 's'} ready · {p.eventsSoFar} events</div>
+                <div className="mt-2 flex items-center gap-2">
+                  {p.status === 'ready' && !p.enabled && (
+                    <button type="button" onClick={() => enableUnlock(p.id)}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-500 text-white text-[11px] font-bold hover:bg-emerald-600 transition">
+                      Enable now
+                    </button>
+                  )}
+                  {p.enabled && (
+                    <button type="button" onClick={() => enableUnlock(p.id, false)}
+                      className="px-2.5 py-1 rounded-lg bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300 text-[11px] font-bold hover:bg-gray-300 transition">
+                      Disable
+                    </button>
+                  )}
+                  {guide && (
+                    <button type="button" onClick={() => setExpandedPurpose(open ? null : p.id)}
+                      className="ml-auto flex items-center gap-0.5 text-[11px] text-primary-600 dark:text-primary-400 font-semibold">
+                      {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />} details
+                    </button>
+                  )}
+                </div>
+                {open && guide && (
+                  <div className="mt-2 pt-2 border-t border-gray-100 dark:border-gray-700 space-y-1.5 text-[11px]">
+                    <div><span className="font-bold text-gray-600 dark:text-gray-300">What it is:</span> <span className="text-gray-500 dark:text-gray-400">{guide.what}</span></div>
+                    <div><span className="font-bold text-gray-600 dark:text-gray-300">How it works:</span> <span className="text-gray-500 dark:text-gray-400">{guide.how}</span></div>
+                    <div><span className="font-bold text-gray-600 dark:text-gray-300">How to use it:</span> <span className="text-gray-500 dark:text-gray-400">{guide.use}</span></div>
+                    <div><span className="font-bold text-gray-600 dark:text-gray-300">Data needed:</span> <span className="text-gray-500 dark:text-gray-400">{guide.need}</span></div>
+                  </div>
+                )}
               </div>
             );
           })}
@@ -740,6 +841,58 @@ export default function LearningAnalyticsPanel({ compact = false, view = 'analyt
               ))}
               {!featureAdoption.length && <div className="text-sm text-gray-400">No adoption data yet.</div>}
             </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+          {/* Retention — are users coming back? */}
+          <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4">
+            <div className="font-semibold text-gray-900 dark:text-gray-100 mb-1">Retention — who comes back</div>
+            <div className="text-[10px] text-gray-400 mb-3">New vs returning active users per week (from daily rollups)</div>
+            <div className="space-y-1.5">
+              {(retention?.perWeek || []).map((w) => (
+                <div key={w.week} className="flex items-center gap-2 text-xs">
+                  <span className="w-16 text-gray-500">{w.week.slice(5)}</span>
+                  <div className="flex-1 flex h-3 rounded overflow-hidden bg-gray-100 dark:bg-gray-700">
+                    <div className="bg-emerald-500" style={{ width: `${w.active ? (w.returning / w.active) * 100 : 0}%` }} title={`${w.returning} returning`} />
+                    <div className="bg-primary-400" style={{ width: `${w.active ? (w.newUsers / w.active) * 100 : 0}%` }} title={`${w.newUsers} new`} />
+                  </div>
+                  <span className="w-20 text-right text-gray-500">{w.active} ({w.newUsers} new)</span>
+                </div>
+              ))}
+              {!(retention?.perWeek || []).length && <div className="text-sm text-gray-400">No retention data yet — rollups build nightly.</div>}
+            </div>
+            {(retention?.curve || []).length > 0 && (
+              <div className="mt-3 pt-2 border-t border-gray-100 dark:border-gray-700 text-[11px] text-gray-500 dark:text-gray-400">
+                {retention.curve.slice(-3).map((c) => (
+                  <div key={c.cohortWeek}>
+                    Week of {c.cohortWeek.slice(5)}: {c.size} new users → {c.later.map((l) => `${l.pct}%`).join(' → ')} still active
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Insights report — what the data says, in plain language */}
+          <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4">
+            <div className="font-semibold text-gray-900 dark:text-gray-100 mb-1">What the data says</div>
+            <div className="text-[10px] text-gray-400 mb-3">Data-derived recommendations — UX friction, premium candidates, weak features</div>
+            <div className="space-y-1.5 max-h-44 overflow-y-auto scrollbar-3d">
+              {(report?.recommendations || []).map((r) => (
+                <div key={r} className={`text-xs px-2.5 py-1.5 rounded-lg leading-snug ${
+                  r.startsWith('High engagement') ? 'bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-300'
+                  : r.startsWith('Low adoption') ? 'bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-300'
+                  : 'bg-gray-50 dark:bg-gray-700/50 text-gray-600 dark:text-gray-300'}`}>
+                  {r}
+                </div>
+              ))}
+              {!(report?.recommendations || []).length && <div className="text-sm text-gray-400">Collecting data — recommendations appear once patterns emerge.</div>}
+            </div>
+            {(report?.adoption || []).length > 0 && (
+              <div className="mt-2 text-[10px] text-gray-400">
+                Engagement score = adoption% × avg events/user across {report.totals?.total_users || 0} users
+              </div>
+            )}
           </div>
         </div>
 
@@ -783,6 +936,83 @@ export default function LearningAnalyticsPanel({ compact = false, view = 'analyt
         )}
       </>)}
 
+      {view === 'guide' && (<>
+        {/* What the system knows — every signal explained with live counts */}
+        <div className="rounded-xl border border-primary-200 dark:border-primary-800 bg-primary-50 dark:bg-primary-900/10 p-4 flex items-start gap-3">
+          <BookOpen size={18} className="text-primary-500 shrink-0 mt-0.5" />
+          <div className="text-xs text-primary-700 dark:text-primary-300 leading-relaxed">
+            <b>Data dictionary.</b> Every signal the app collects, what it's for, how much you need, and where it gets used.
+            Live counts merge in from the current data so you can see exactly what you have right now.
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+          {KIND_GUIDE.map((g) => {
+            const live = featureAdoption.find((f) => g.kind.split(' / ').includes(f.kind));
+            const open = expandedKind === g.kind;
+            return (
+              <button key={g.kind} type="button" onClick={() => setExpandedKind(open ? null : g.kind)}
+                className="text-left rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 hover:border-primary-300 dark:hover:border-primary-700 transition">
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-primary-100 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300 font-mono font-bold">{g.kind}</span>
+                  <span className="font-semibold text-sm text-gray-900 dark:text-gray-100 flex-1">{g.title}</span>
+                  {live && <span className="text-[10px] text-gray-400 font-bold">{live.events} events · {live.users}u</span>}
+                  {open ? <ChevronDown size={14} className="text-gray-400" /> : <ChevronRight size={14} className="text-gray-400" />}
+                </div>
+                <div className="mt-1 text-[11px] text-gray-500 dark:text-gray-400">{g.collect}</div>
+                {open && (
+                  <div className="mt-2.5 pt-2.5 border-t border-gray-100 dark:border-gray-700 space-y-1.5 text-[11px]">
+                    <div><span className="font-bold text-gray-600 dark:text-gray-300">Payload:</span> <span className="text-gray-500 dark:text-gray-400 font-mono">{g.fields.join(', ')}</span></div>
+                    <div><span className="font-bold text-gray-600 dark:text-gray-300">Powers:</span> <span className="text-gray-500 dark:text-gray-400">{g.powers}</span></div>
+                    <div><span className="font-bold text-gray-600 dark:text-gray-300">Needed:</span> <span className="text-gray-500 dark:text-gray-400">{g.threshold}</span></div>
+                    <div><span className="font-bold text-gray-600 dark:text-gray-300">Used by:</span> <span className="text-gray-500 dark:text-gray-400">{g.consumers.join(' · ')}</span></div>
+                    <div><span className="font-bold text-gray-600 dark:text-gray-300">Volume:</span> <span className="text-gray-500 dark:text-gray-400">{g.volume}</span></div>
+                  </div>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Data quality — can you trust what you're seeing */}
+        <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4">
+          <div className="font-semibold text-gray-900 dark:text-gray-100 mb-2">Data quality — can you trust it</div>
+          {quality ? (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div><div className="text-lg font-bold">{quality.totals?.rows_total || 0}</div><div className="text-gray-500">raw events stored</div></div>
+              <div><div className="text-lg font-bold">{quality.totals?.users_total || 0}</div><div className="text-gray-500">users seen</div></div>
+              <div><div className="text-lg font-bold">{quality.payload?.emptyPct || 0}%</div><div className="text-gray-500">empty payloads</div></div>
+              <div><div className="text-lg font-bold">{quality.payload?.truncatedPct || 0}%</div><div className="text-gray-500">truncated payloads</div></div>
+            </div>
+          ) : <div className="text-sm text-gray-400">Loading quality…</div>}
+          {(quality?.kindMix || []).length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {quality.kindMix.map((k) => (
+                <span key={k.kind} className="text-[10px] px-2 py-0.5 rounded-full bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 font-mono">{k.kind} ×{k.events}</span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* How the pipeline works */}
+        <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4">
+          <div className="font-semibold text-gray-900 dark:text-gray-100 mb-2">How the pipeline works</div>
+          <ul className="space-y-1.5">
+            {ARCHITECTURE_NOTES.map((n) => (
+              <li key={n.slice(0, 30)} className="text-[11px] text-gray-600 dark:text-gray-400 leading-snug flex gap-2">
+                <span className="text-primary-500 shrink-0">•</span>{n}
+              </li>
+            ))}
+          </ul>
+          {health && (
+            <div className="mt-3 pt-2 border-t border-gray-100 dark:border-gray-700 text-[10px] text-gray-400">
+              Live: {health.ingest?.stored || 0} events/min ingested · {health.ingest?.shed || 0} shed · {((health.table?.bytes || 0) / 1048576).toFixed(1)} MB stored
+              {health.rollup?.lastRun && ` · last rollup ${new Date(health.rollup.lastRun).toLocaleTimeString()}`}
+            </div>
+          )}
+        </div>
+      </>)}
+
       {view === 'users' && (<>
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
           {userRollup.map((u) => (
@@ -807,6 +1037,14 @@ export default function LearningAnalyticsPanel({ compact = false, view = 'analyt
               <div><div className="text-xs text-gray-400">First seen</div><div className="font-bold">{fmtTime(userInsights.firstSeen)}</div></div>
               <div><div className="text-xs text-gray-400">Top kinds</div><div className="font-bold truncate">{(userInsights.topKinds || []).slice(0, 3).map((k) => k.kind).join(', ') || '—'}</div></div>
             </div>
+            {userDigest && (
+              <div className="mt-3 pt-3 border-t border-gray-100 dark:border-gray-700 grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
+                <div><div className="text-xs text-gray-400">Sessions</div><div className="font-bold">{userDigest.sessions?.starts || 0}</div></div>
+                <div><div className="text-xs text-gray-400">Avg session</div><div className="font-bold">{userDigest.sessions?.avg_min ? `${userDigest.sessions.avg_min}m` : '—'}</div></div>
+                <div><div className="text-xs text-gray-400">Contributes to</div><div className="font-bold text-emerald-600 dark:text-emerald-300 text-xs leading-snug">{(userDigest.contributing || []).length ? userDigest.contributing.join(', ') : '—'}</div></div>
+                <div><div className="text-xs text-gray-400">Last seen</div><div className="font-bold">{fmtTime(userDigest.lastSeen)}</div></div>
+              </div>
+            )}
           </div>
         )}
       </>)}

@@ -89,6 +89,8 @@ import useWidgetOrder from '../hooks/useWidgetOrder';
 import { zoneDefaults, widgetLabels, widgetById } from '../widgets/widgetSchema';
 import WidgetSettingsButton from '../components/widgets/WidgetSettingsButton';
 import WorldTimeWidget from '../components/widgets/WorldTimeWidget';
+import DealsWidget from '../components/widgets/DealsWidget';
+import { trackWidget, track } from '../services/learning';
 import StrictModeDroppable from '../components/StrictModeDroppable';
 import WidgetChip from '../components/WidgetChip';
 import useScrollSound from '../hooks/useScrollSound';
@@ -731,6 +733,7 @@ const Dashboard = () => {
     try {
       const response = await suggestionsAPI.searchItems(searchQuery);
       setSearchResults(response.data);
+      if (searchQuery.trim().length >= 2) track('search.query', { q: searchQuery.trim().slice(0, 80) });
     } catch (error) {
       console.error('Error searching items:', error);
     }
@@ -1852,6 +1855,7 @@ const Dashboard = () => {
     dstIds.splice(destination.index, 0, draggableId);
     reorderWidgets(source.droppableId, srcIds);
     if (dstIds !== srcIds) reorderWidgets(destination.droppableId, dstIds);
+    trackWidget(draggableId, 'move', { from: source.droppableId, to: destination.droppableId });
   };
 
   // Quick-move arrows — click-to-move alternative to dragging.
@@ -1870,6 +1874,7 @@ const Dashboard = () => {
       if (j < 0 || j >= ids.length) return;
       [ids[i], ids[j]] = [ids[j], ids[i]];
       reorderWidgets(zone, ids);
+      trackWidget(wid, 'move', { dir, zone });
       return;
     }
 
@@ -1882,6 +1887,7 @@ const Dashboard = () => {
     dstIds.splice(Math.min(i, dstIds.length), 0, wid);
     reorderWidgets(zone, ids);
     reorderWidgets(dstZone, dstIds);
+    trackWidget(wid, 'move', { dir, from: zone, to: dstZone });
   };
 
   // Which arrows a widget's move pad should enable.
@@ -1905,6 +1911,8 @@ const Dashboard = () => {
         return <AdminStatsStrip />;
       case 'world-time':
         return <WorldTimeWidget />;
+      case 'deals':
+        return <DealsWidget />;
       case 'add-items':
         return (
               <div className="mb-6 p-6 rounded-xl bg-gradient-to-br from-primary-50 to-blue-50 dark:from-primary-900/20 dark:to-blue-900/20 border-2 border-primary-300 dark:border-primary-600 shadow-lg">
@@ -2994,7 +3002,7 @@ const Dashboard = () => {
                         index={index}
                         label={WIDGET_LABELS[wid] || wid}
                         hidden={isHidden(wid)}
-                        onHide={() => hide(wid)}
+                        onHide={() => { hide(wid); trackWidget(wid, 'hide'); }}
                         onUnhide={() => unhide(wid)}
                         onMove={(dir) => moveWidget(wid, dir)}
                         moves={movesFor(wid)}
@@ -3028,7 +3036,7 @@ const Dashboard = () => {
                     index={index}
                     label={WIDGET_LABELS[wid] || wid}
                     hidden={isHidden(wid)}
-                    onHide={() => hide(wid)}
+                    onHide={() => { hide(wid); trackWidget(wid, 'hide'); }}
                     onUnhide={() => unhide(wid)}
                     onMove={(dir) => moveWidget(wid, dir)}
                     moves={movesFor(wid)}

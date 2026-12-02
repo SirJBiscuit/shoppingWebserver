@@ -1,11 +1,12 @@
 import { useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Minus, BarChart3, Users, ShieldCheck, Settings2, Sparkles, GraduationCap } from 'lucide-react';
+import { X, Minus, BarChart3, Users, ShieldCheck, Settings2, Sparkles, GraduationCap, BookOpen } from 'lucide-react';
 import { Portal } from '../../utils/autoPlacement';
 import LearningAnalyticsPanel from './LearningAnalyticsPanel';
 
 const VIEWS = [
   { id: 'digest', label: 'Digest', Icon: Sparkles },
+  { id: 'guide', label: 'Guide', Icon: BookOpen },
   { id: 'analytics', label: 'Analytics', Icon: BarChart3 },
   { id: 'users', label: 'Users', Icon: Users },
   { id: 'cohort', label: 'Beta cohort', Icon: ShieldCheck },

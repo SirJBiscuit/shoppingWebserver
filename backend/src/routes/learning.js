@@ -1,7 +1,9 @@
 const express = require('express');
 const db = require('../database/db');
 const { authenticateToken, isAdmin } = require('../middleware/auth');
-const { insightsForUser } = require('../services/learningInsights');
+const insights = require('../services/learningInsights');
+const { insightsForUser } = insights;
+const rollup = require('../services/learningRollup');
 
 const router = express.Router();
 router.use(authenticateToken);
@@ -75,10 +77,10 @@ const PER_USER_PER_MIN = 240;
 const GLOBAL_PER_MIN = 20000;
 const MAX_PAYLOAD_BYTES = 2048;
 const userWindow = new Map();   // userId -> { count, resetAt }
-let globalWindow = { count: 0, resetAt: 0 };
+const globalWindow = new Map(); // 'g' -> { count, resetAt }
 const retentionAt = new Map();  // userId -> last sweep timestamp
 
-const windowHit = (map, key, limit) => {
+const windowHit = (map, key) => {
   const now = Date.now();
   const b = map.get(key) || { count: 0, resetAt: now + 60000 };
   if (now > b.resetAt) { b.count = 0; b.resetAt = now + 60000; }
@@ -100,6 +102,19 @@ const capPayload = (data) => {
   return s.length > MAX_PAYLOAD_BYTES ? { _truncated: true } : data;
 };
 
+// Health counters — surfaced by GET /admin/health so admins can see the
+// guardrails working.
+const ingestStats = { startedAt: Date.now(), windowStart: Date.now(), stored: 0, shed: 0, dropped: 0, totalStored: 0 };
+const ingestHit = (field, n = 1) => {
+  if (Date.now() - ingestStats.windowStart > 60000) {
+    ingestStats.windowStart = Date.now();
+    ingestStats.stored = 0; ingestStats.shed = 0; ingestStats.dropped = 0;
+  }
+  if (field === 'stored') ingestStats.stored += n;
+  else if (field === 'shed') ingestStats.shed += n;
+  else ingestStats.dropped += n;
+};
+
 // POST /api/learning/events — append a batch of events
 router.post('/events', async (req, res) => {
   try {
@@ -110,6 +125,7 @@ router.post('/events', async (req, res) => {
     const userHits = windowHit(userWindow, req.user.id, PER_USER_PER_MIN);
     const globalHits = windowHit(globalWindow, 'g', GLOBAL_PER_MIN);
     if (userHits > PER_USER_PER_MIN * 2 || globalHits > GLOBAL_PER_MIN * 2) {
+      ingestHit('dropped');
       return res.json({ stored: 0, limited: true });
     }
     const shedPassive = userHits > PER_USER_PER_MIN || globalHits > GLOBAL_PER_MIN;
@@ -135,13 +151,18 @@ router.post('/events', async (req, res) => {
     const rows = list
       .filter((e) => KIND_RE.test(String(e?.kind || '')) && !disabled.has(e.kind)
         && !(shedPassive && PASSIVE_KINDS.has(e.kind)))
-      .map((e) => [
-        req.user.id,
-        e.kind,
-        JSON.stringify(settings.collect_payloads !== false ? capPayload(e.data) : {}),
-        tz,
-      ]);
-    if (!rows.length) return res.json({ stored: 0 });
+      .map((e) => {
+        if (shedPassive) ingestHit('shed');
+        return [
+          req.user.id,
+          e.kind,
+          JSON.stringify(settings.collect_payloads !== false ? capPayload(e.data) : {}),
+          tz,
+        ];
+      });
+    if (!rows.length) return res.json({ stored: 0, shed: shedPassive || undefined });
+    ingestHit('stored', rows.length);
+    ingestStats.totalStored += rows.length;
 
     await db.query(
       `INSERT INTO user_learning_events (user_id, kind, data, client_tz)
@@ -553,116 +574,122 @@ router.get('/admin/daily', isAdmin, async (req, res) => {
 });
 
 // GET /api/learning/admin/progress — what each data area will unlock and how
-// close we are. Each purpose declares its threshold; status is
-// collecting → warming → ready.
-const PURPOSES = [
-  {
-    id: 'active-window', label: 'Learned daily schedule', kind: 'app.active',
-    minEventsPerUser: 15, minDays: 3, minUsers: 1,
-    unlock: 'World Time auto-fills your awake window; ntfy sends at times you\'re actually around.',
-  },
-  {
-    id: 'session-rhythm', label: 'Session rhythm', kind: 'session.start',
-    minEventsPerUser: 8, minDays: 3, minUsers: 1,
-    unlock: 'Session-length patterns — digest timing, "welcome back" summaries, streak detection.',
-  },
-  {
-    id: 'feature-map', label: 'Feature adoption map', kind: 'app.page',
-    minEventsPerUser: 15, minDays: 2, minUsers: 1,
-    unlock: 'Re-order navigation by what users actually open; surface hidden features users miss.',
-  },
-  {
-    id: 'widget-tuning', label: 'Widget personalization', kind: 'widget.use',
-    minEventsPerUser: 6, minDays: 2, minUsers: 1,
-    unlock: 'Auto-order dashboard widgets by usage; suggest widgets the user never opened.',
-  },
-  {
-    id: 'error-watch', label: 'Error correlation', kind: 'api.error',
-    minEvents: 5, global: true,
-    unlock: 'Bug reports pre-filled with the exact action that caused each API failure.',
-  },
-  {
-    id: 'beta-cohort', label: 'Beta cohort analytics', kind: '*',
-    minBetaUsers: 3,
-    unlock: 'Release-impact comparisons — did the new feature actually get used after deploy?',
-  },
-  {
-    id: 'search-tuning', label: 'Search & MDL tuning', kind: 'search.query',
-    minEventsPerUser: 5, minUsers: 1,
-    unlock: 'Search suggestions ranked by real queries; feeds MDL which terms need learning.',
-  },
-  {
-    id: 'weekly-deals', label: 'Weekly ads personalization', kind: 'deal.view',
-    minEventsPerUser: 5, minUsers: 1,
-    unlock: 'Rank local weekly-ads by the stores/categories each user actually looks at.',
-  },
-];
-
+// close we are. Thresholds live in learningInsights.PURPOSES (shared with the
+// rollup scheduler's unlock watcher).
 router.get('/admin/progress', isAdmin, async (req, res) => {
   try {
     const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 365);
-    const [kindAgg, perUser, betaUsers] = await Promise.all([
-      db.query(
-        `SELECT kind, COUNT(*)::int AS events, COUNT(DISTINCT user_id)::int AS users
-         FROM user_learning_events WHERE created_at >= NOW() - ($1::int * INTERVAL '1 day')
-         GROUP BY kind`,
-        [days]
-      ),
-      db.query(
-        `SELECT user_id, COUNT(*)::int AS events,
-                COUNT(DISTINCT created_at::date)::int AS days_active
-         FROM user_learning_events WHERE created_at >= NOW() - ($1::int * INTERVAL '1 day')
-         GROUP BY user_id`,
-        [days]
-      ),
-      db.query(
-        `SELECT e.user_id, COUNT(*)::int AS events
-         FROM user_learning_events e JOIN users u ON u.id = e.user_id
-         WHERE u.is_beta_tester AND e.created_at >= NOW() - ($1::int * INTERVAL '1 day')
-         GROUP BY e.user_id`,
-        [days]
-      ),
-    ]);
-    const byKind = Object.fromEntries(kindAgg.rows.map((r) => [r.kind, r]));
-    const userRows = perUser.rows;
-    // Per-kind per-user counts for thresholds that need them.
-    const perUserKind = await db.query(
-      `SELECT user_id, kind, COUNT(*)::int AS events,
-              COUNT(DISTINCT created_at::date)::int AS days_active
-       FROM user_learning_events WHERE created_at >= NOW() - ($1::int * INTERVAL '1 day')
-       GROUP BY user_id, kind`,
-      [days]
-    );
-
-    const out = PURPOSES.map((p) => {
-      let usersReady = 0;
-      let eventsSoFar = 0;
-      const totalUsers = userRows.length;
-      if (p.global) {
-        eventsSoFar = byKind[p.kind]?.events || 0;
-        const pct = Math.min(100, Math.round((eventsSoFar / (p.minEvents || 1)) * 100));
-        const status = pct >= 100 ? 'ready' : pct >= 40 ? 'warming' : 'collecting';
-        return { ...p, pct, status, usersReady, eventsSoFar, totalUsers };
-      }
-      if (p.id === 'beta-cohort') {
-        usersReady = betaUsers.rows.length;
-        eventsSoFar = betaUsers.rows.reduce((n, r) => n + r.events, 0);
-        const pct = Math.min(100, Math.round((usersReady / (p.minBetaUsers || 1)) * 100));
-        return { ...p, pct, status: pct >= 100 ? 'ready' : pct >= 40 ? 'warming' : 'collecting', usersReady, eventsSoFar, totalUsers };
-      }
-      const kindRows = perUserKind.rows.filter((r) => r.kind === p.kind);
-      eventsSoFar = kindRows.reduce((n, r) => n + r.events, 0);
-      usersReady = kindRows.filter((r) =>
-        r.events >= (p.minEventsPerUser || 1) && r.days_active >= (p.minDays || 1)
-      ).length;
-      const target = Math.max(p.minUsers || 1, 1);
-      const pct = Math.min(100, Math.round((usersReady / target) * 100));
-      return { ...p, pct, status: pct >= 100 ? 'ready' : pct >= 40 ? 'warming' : 'collecting', usersReady, eventsSoFar, totalUsers };
-    });
-    res.json(out);
+    res.json(await insights.purposeProgress(days));
   } catch (error) {
     console.error('Admin progress failed:', error);
     res.status(500).json({ error: 'Failed to load progress' });
+  }
+});
+
+// PUT /api/learning/admin/unlocks/:id — admin confirms enabling a ready
+// capability (recorded in learning_settings.unlocks, audited).
+router.put('/admin/unlocks/:id', isAdmin, async (req, res) => {
+  try {
+    const id = String(req.params.id || '');
+    if (!insights.PURPOSES.some((p) => p.id === id)) {
+      return res.status(400).json({ error: 'Unknown capability' });
+    }
+    const enabled = req.body?.enabled !== false;
+    const s = await db.query('SELECT unlocks FROM learning_settings WHERE id = TRUE');
+    const unlocks = new Map(Object.entries(s.rows[0]?.unlocks || {}));
+    unlocks.set(id, { ...(unlocks.get(id) || {}), enabled, enabledAt: enabled ? new Date().toISOString() : null, enabledBy: req.user.id });
+    await db.query('UPDATE learning_settings SET unlocks = $1 WHERE id = TRUE', [JSON.stringify(Object.fromEntries(unlocks))]);
+    await audit(req.user.id, 'learning.unlock', { id, enabled });
+    res.json({ id, enabled });
+  } catch (error) {
+    console.error('Unlock update failed:', error);
+    res.status(500).json({ error: 'Failed to update unlock' });
+  }
+});
+
+// GET /api/learning/admin/health — ingestion guardrails + rollup status +
+// queue depth so admins can verify the system isn't hurting the app.
+router.get('/admin/health', isAdmin, async (_req, res) => {
+  try {
+    const [events, queue] = await Promise.all([
+      db.query(`SELECT COUNT(*)::int AS events, COUNT(DISTINCT user_id)::int AS users,
+                       pg_total_relation_size('user_learning_events') AS bytes
+                FROM user_learning_events`),
+      db.query(`SELECT COUNT(*)::int AS pending FROM training_queue WHERE status = 'pending'`),
+    ]);
+    res.json({
+      ingest: { ...ingestStats, uptimeMin: Math.round((Date.now() - ingestStats.startedAt) / 60000) },
+      limits: { perUserPerMin: PER_USER_PER_MIN, globalPerMin: GLOBAL_PER_MIN, maxPayloadBytes: MAX_PAYLOAD_BYTES },
+      rollup: rollup.getStatus(),
+      table: events.rows[0],
+      trainingQueuePending: queue.rows[0].pending,
+    });
+  } catch (error) {
+    console.error('Learning health failed:', error);
+    res.status(500).json({ error: 'Failed to load health' });
+  }
+});
+
+// GET /api/learning/admin/retention — weekly new/returning + cohort curve
+router.get('/admin/retention', isAdmin, async (_req, res) => {
+  try {
+    res.json(await insights.retentionCohorts(8));
+  } catch (error) {
+    console.error('Retention failed:', error);
+    res.status(500).json({ error: 'Failed to load retention' });
+  }
+});
+
+// GET /api/learning/admin/quality — coverage, payload richness, noise mix
+router.get('/admin/quality', isAdmin, async (req, res) => {
+  try {
+    const days = Math.min(Math.max(parseInt(req.query.days, 10) || 14, 1), 90);
+    res.json(await insights.dataQuality(days));
+  } catch (error) {
+    console.error('Data quality failed:', error);
+    res.status(500).json({ error: 'Failed to load quality' });
+  }
+});
+
+// GET /api/learning/admin/user-digest/:userId — per-user data maturity card
+router.get('/admin/user-digest/:userId', isAdmin, async (req, res) => {
+  try {
+    const userId = parseInt(req.params.userId, 10);
+    if (!Number.isInteger(userId)) return res.status(400).json({ error: 'Invalid user' });
+    const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 365);
+    res.json(await insights.userDigest(userId, days));
+  } catch (error) {
+    console.error('User digest failed:', error);
+    res.status(500).json({ error: 'Failed to load user digest' });
+  }
+});
+
+// GET /api/learning/admin/insights-report — data-derived recommendations:
+// widget UX friction, premium candidates, low-adoption flags.
+router.get('/admin/insights-report', isAdmin, async (req, res) => {
+  try {
+    const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 365);
+    res.json(await insights.insightsReport(days));
+  } catch (error) {
+    console.error('Insights report failed:', error);
+    res.status(500).json({ error: 'Failed to load insights report' });
+  }
+});
+
+// POST /api/learning/admin/rollup/run — manual rebuild of daily rollups.
+router.post('/admin/rollup/run', isAdmin, async (req, res) => {
+  try {
+    const days = Math.min(Math.max(parseInt(req.body?.days, 10) || 7, 1), 90);
+    let rolled = 0;
+    for (let i = days - 1; i >= 0; i -= 1) {
+      const day = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10);
+      rolled += await rollup.rollupDay(day);
+    }
+    await audit(req.user.id, 'learning.rollup', { days, rolled });
+    res.json({ rolled, days });
+  } catch (error) {
+    console.error('Manual rollup failed:', error);
+    res.status(500).json({ error: 'Failed to run rollup' });
   }
 });
 

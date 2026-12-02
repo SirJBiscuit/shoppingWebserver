@@ -32,6 +32,17 @@ export const WIDGETS = [
   { id: 'leveling', label: 'Leveling', zone: 'sidebar' },
   { id: 'pantry-quick-view', label: 'Home Inventory', zone: 'sidebar' },
   {
+    id: 'deals',
+    label: 'Deals & Weekly Ads',
+    zone: 'sidebar',
+    settings: [
+      { key: 'state', label: 'Your state (e.g. OH)', type: 'text', default: '' },
+      { key: 'city', label: 'Your city', type: 'text', default: '' },
+      { key: 'maxDeals', label: 'Max deals shown', type: 'number', default: 12, min: 4, max: 50 },
+      { key: 'showAds', label: 'Show weekly ads', type: 'toggle', default: true },
+    ],
+  },
+  {
     id: 'world-time',
     label: 'World Time',
     zone: 'sidebar',

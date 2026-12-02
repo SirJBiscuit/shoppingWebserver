@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../database/db');
 const { authenticateToken } = require('../middleware/auth');
+const tq = require('../services/trainingQueue');
 const { 
   generateRotationSuggestions, 
   saveRotationSuggestions,
@@ -121,6 +122,18 @@ router.post('/from-shopping-list/:listId', authenticateToken, async (req, res) =
       ]);
 
       const stagingItem = stagingResult.rows[0];
+
+      // Training pipeline candidate — the item/store names users actually
+      // type are MDL vocabulary candidates (queued, never applied directly).
+      tq.enqueue([
+        { itemType: 'mdl_term', kind: 'item', term: item.item_name, confidence: 0.4,
+          context: { staged: true } },
+        ...(item.store_name ? [{ itemType: 'mdl_term', kind: 'store', term: item.store_name,
+          confidence: 0.45, context: { staged: true } }] : []),
+        ...(item.category ? [{ itemType: 'mdl_term', kind: 'category', term: item.category,
+          confidence: 0.5, context: { staged: true } }] : []),
+      ], { source: 'learning', suggestedBy: req.user.id })
+        .catch(() => { /* enqueue is best-effort — never break staging */ });
 
       // Generate rotation suggestions — best-effort; a failure must not
       // 500 the whole move and leave half the list unstaged.
