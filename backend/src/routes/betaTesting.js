@@ -380,12 +380,14 @@ router.get('/admin/testers', authenticateToken, isAdmin, async (req, res) => {
               bt.registered_at, bt.last_active, bt.accepted_data_policy,
               bt.suspended, bt.beta_expires_at, bt.admin_notes, bt.can_dm,
               bc.code AS beta_code, bc.expires_at AS code_expires_at,
-              COUNT(DISTINCT bf.id) AS feedback_count,
-              MAX(bf.created_at) AS last_feedback_at
+              COUNT(DISTINCT bf.id) + COUNT(DISTINCT bp.id) AS feedback_count,
+              COUNT(DISTINCT bp.id) AS pin_count,
+              MAX(GREATEST(bf.created_at, bp.created_at)) AS last_feedback_at
        FROM beta_testers bt
        JOIN users u ON bt.user_id = u.id
        LEFT JOIN beta_testing_codes bc ON bt.beta_code_id = bc.id
        LEFT JOIN beta_feedback bf ON bf.user_id = u.id
+       LEFT JOIN beta_pins bp ON bp.user_id = u.id
        GROUP BY u.id, u.username, u.created_at, u.is_beta_tester,
                 bt.id, bt.beta_username, bt.display_name, bt.country, bt.state,
                 bt.registered_at, bt.last_active, bt.accepted_data_policy,

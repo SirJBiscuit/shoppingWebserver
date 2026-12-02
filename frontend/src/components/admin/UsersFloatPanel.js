@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Users, Shield, ShieldCheck, KeyRound, Trash2, UserCog, Search, Ban, RefreshCw, ChevronDown, ChevronRight, Crown } from 'lucide-react';
+import { Users, Shield, ShieldCheck, KeyRound, Trash2, UserCog, Search, Ban, RefreshCw, ChevronDown, ChevronRight, Crown, Image as ImageIcon } from 'lucide-react';
 import AdminFloatShell from './AdminFloatShell';
 import ConfirmModal from '../../limbo/modals/ConfirmModal';
 import api from '../../services/api';
@@ -176,6 +176,67 @@ const BansTab = () => {
   );
 };
 
+// "Who uploaded what" — every image in the system with its owner.
+const UploadsTab = () => {
+  const [images, setImages] = useState([]);
+  const [typeFilter, setTypeFilter] = useState('');
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const { data } = await api.get('/images/admin/all', { params: typeFilter ? { image_type: typeFilter } : {} });
+      setImages(data.images || []);
+    } catch { setImages([]); }
+    finally { setLoading(false); }
+  }, [typeFilter]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const types = [...new Set(images.map((i) => i.image_type).filter(Boolean))];
+
+  return (
+    <div className="p-3 space-y-2">
+      <div className="flex items-center gap-1.5">
+        <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}
+          className="flex-1 text-xs rounded-lg bg-gray-100 dark:bg-gray-800 border-0 text-gray-700 dark:text-gray-200 px-2 py-1.5">
+          <option value="">All image types</option>
+          {types.map((t) => <option key={t} value={t}>{t}</option>)}
+          {!types.includes('chatroom') && <option value="chatroom">chatroom</option>}
+        </select>
+        <button type="button" onClick={load} className="p-1.5 rounded-lg text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-700" title="Refresh">
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+        </button>
+      </div>
+      {loading ? (
+        <p className="text-xs text-gray-400 text-center py-6">Loading uploads…</p>
+      ) : images.length === 0 ? (
+        <p className="text-xs text-gray-400 text-center py-6">No uploads recorded.</p>
+      ) : (
+        <div className="grid grid-cols-2 gap-2">
+          {images.map((img) => (
+            <a key={img.id} href={img.image_url} target="_blank" rel="noreferrer"
+              className="block bg-white dark:bg-gray-800 rounded-lg shadow overflow-hidden hover:ring-2 hover:ring-blue-500 transition">
+              <img src={img.thumbnail_url || img.image_url} alt="" className="w-full h-20 object-cover bg-gray-100 dark:bg-gray-900" loading="lazy" />
+              <div className="px-2 py-1.5">
+                <span className="text-[11px] font-semibold text-gray-800 dark:text-gray-100 truncate block">{img.username || 'system'}</span>
+                <span className="text-[9px] text-gray-400 truncate block">
+                  {img.image_type || 'image'}{img.file_size ? ` · ${(img.file_size / 1024).toFixed(0)}KB` : ''} · {img.created_at ? new Date(img.created_at).toLocaleDateString() : '?'}
+                </span>
+                {img.shared_status && img.shared_status !== 'none' && (
+                  <span className={`inline-block mt-0.5 text-[9px] px-1 py-0.5 rounded ${img.shared_status === 'approved' ? 'bg-emerald-500/15 text-emerald-600' : 'bg-amber-500/15 text-amber-600'}`}>
+                    {img.shared_status}
+                  </span>
+                )}
+              </div>
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
 /**
  * UsersFloatPanel — user management in the rail: account list, role
  * toggles, password resets, deletion, impersonation, and the IP ban
@@ -223,7 +284,7 @@ const UsersFloatPanel = ({ onClose }) => {
   return (
     <AdminFloatShell icon={Users} accent="blue" title="User Management" width={620} onClose={onClose} panelId="users">
       <div className="flex items-center gap-1 px-3 py-2 border-b border-gray-200 dark:border-gray-700 shrink-0">
-        {[['users', Users, 'Users'], ['bans', Ban, 'IP bans']].map(([k, Icon, label]) => (
+        {[['users', Users, 'Users'], ['uploads', ImageIcon, 'Uploads'], ['bans', Ban, 'IP bans']].map(([k, Icon, label]) => (
           <button key={k} type="button" onClick={() => setTab(k)}
             className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium ${
               tab === k ? 'bg-blue-600 text-white' : 'text-gray-500 dark:text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-700'
@@ -257,6 +318,7 @@ const UsersFloatPanel = ({ onClose }) => {
           )}
         </div>
       )}
+      {tab === 'uploads' && <UploadsTab />}
       {tab === 'bans' && <BansTab />}
 
       <ConfirmModal

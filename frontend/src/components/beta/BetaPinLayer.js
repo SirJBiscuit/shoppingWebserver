@@ -6,6 +6,8 @@ import { motion } from 'framer-motion';
 import FormattedNote from '../FormattedNote';
 import BetaChatroom from './BetaChatroom';
 import BetaChat from './BetaChat';
+import AbTrainer from './AbTrainer';
+import TrainFloatPanel from './TrainFloatPanel';
 import ConfirmModal from '../../limbo/modals/ConfirmModal';
 import { Popup, Portal, Connector, ScrollStrip, useCornerStack, useCornerOffset, usePanelShift, setPanelShift, useIsMobile, useFloatSide, useRailCollapsed, setRailCollapsed } from '../../utils/autoPlacement';
 import BtcsFloatPanel from '../admin/BtcsFloatPanel';
@@ -462,6 +464,8 @@ const BetaPinLayer = () => {
   const [limits, setLimits] = useState(null); // /api/beta/my-limits
   const [abPair, setAbPair] = useState(null); // {a_id,a_term,b_id,b_term,kind} | 'empty'
   const [abPicked, setAbPicked] = useState(null); // 'a' | 'b' — animates the pick
+  const [trainOpen, setTrainOpen] = useState(false); // tester MDL-train float panel
+  const [chatUnread, setChatUnread] = useState(0); // admin — chatroom msgs since last look
   const [myFeedback, setMyFeedback] = useState([]);
   // Admin test-submission box — posts through the real tester endpoint so
   // admins can exercise the submissions pipeline end-to-end.
@@ -603,8 +607,33 @@ const BetaPinLayer = () => {
       .catch(() => setAbPair('empty'));
   }, []);
   useEffect(() => {
-    if (pollsOpen && testerTab === 'train') { setAbPair(null); loadAbPair(); }
-  }, [pollsOpen, testerTab, loadAbPair]);
+    if ((pollsOpen && testerTab === 'train') || trainOpen) { setAbPair(null); loadAbPair(); }
+  }, [pollsOpen, testerTab, trainOpen, loadAbPair]);
+
+  // Admin chat awareness — poll the cheap unread endpoint so a tester
+  // message lights up the viewer badge even while the room is closed.
+  // localStorage watermark = last message id the admin has seen; opening
+  // the chat tab advances it.
+  const chatLatest = useRef(0);
+  useEffect(() => {
+    if (!isAdmin) return undefined;
+    let stopped = false;
+    const check = async () => {
+      if (stopped) return;
+      try {
+        const seen = parseInt(localStorage.getItem('beta_chat_seen_id') || '0', 10);
+        const { data } = await api.get('/beta/messages/room/unread', { params: { after: seen } });
+        setChatUnread(tab === 'chat' && panelOpen ? 0 : (data?.count || 0));
+        chatLatest.current = data?.latestId || chatLatest.current;
+        if (tab === 'chat' && panelOpen && data?.latestId) {
+          localStorage.setItem('beta_chat_seen_id', String(data.latestId));
+        }
+      } catch { /* silent */ }
+    };
+    check();
+    const t = setInterval(check, 30000);
+    return () => { stopped = true; clearInterval(t); };
+  }, [isAdmin, panelOpen, tab]);
 
   // Beta tour — auto-fires once per tester, but only after the general
   // onboarding has finished or been opted out of so the two modals never
@@ -640,6 +669,7 @@ const BetaPinLayer = () => {
     if (d.adminTab) setTab(d.adminTab);
     if (d.showPins !== undefined) setShowPins(d.showPins);
     if (d.stackHidden !== undefined) setStackHidden(d.stackHidden);
+    if (d.dropMode !== undefined) setDropMode(d.dropMode);
   }, []);
 
   const pickAb = (side) => {
@@ -2931,69 +2961,7 @@ const BetaPinLayer = () => {
           {/* Help MDL — animated A/B suggestion box. Pick the better term;
               votes feed the admin review so crowd-approved terms float up. */}
           {testerTab === 'train' && (
-            <div className="flex-1 overflow-y-auto scrollbar-3d p-4 flex flex-col items-center justify-center">
-              {abPair === null && <p className="text-sm text-slate-500">Finding a pair…</p>}
-              {abPair === 'empty' && (
-                <div className="text-center space-y-2">
-                  <Brain className="w-10 h-10 mx-auto text-violet-400" />
-                  <p className="text-sm text-slate-300 font-semibold">All caught up!</p>
-                  <p className="text-xs text-slate-500 max-w-[220px]">
-                    No pending suggestions left to compare — check back when other testers teach the app new names, units or categories.
-                  </p>
-                </div>
-              )}
-              {abPair && abPair !== 'empty' && (
-                <div className="w-full max-w-xs">
-                  <p className="text-center text-[10px] font-bold uppercase tracking-wider text-violet-400 mb-1">
-                    Help train MDL — {abPair.kind}
-                  </p>
-                  <p className="text-center text-xs text-slate-500 mb-4">Which {abPair.kind} works better?</p>
-                  <div className="grid grid-cols-2 gap-3">
-                    {[['a', abPair.a_term], ['b', abPair.b_term]].map(([side, term]) => (
-                      <motion.button
-                        key={`${abPair.a_id}-${abPair.b_id}-${side}`}
-                        type="button"
-                        initial={{ opacity: 0, y: 24, rotateX: -30, scale: 0.9 }}
-                        animate={
-                          abPicked === null
-                            ? { opacity: 1, y: 0, rotateX: 0, scale: 1 }
-                            : abPicked === side
-                              ? { opacity: 1, y: 0, rotateX: 0, scale: 1.08 }
-                              : { opacity: 0.35, y: 0, rotateX: 0, scale: 0.94 }
-                        }
-                        transition={{ type: 'spring', damping: 18, stiffness: 260, delay: abPicked ? 0 : (side === 'b' ? 0.08 : 0) }}
-                        whileHover={abPicked ? {} : { scale: 1.04, y: -2 }}
-                        whileTap={{ scale: 0.96 }}
-                        onClick={() => pickAb(side)}
-                        disabled={!!abPicked}
-                        className={`relative flex flex-col items-center justify-center min-h-[88px] px-3 py-4 rounded-2xl border-2 font-semibold text-sm break-words transition-colors ${
-                          abPicked === side
-                            ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200 shadow-lg shadow-emerald-500/20'
-                            : 'border-slate-600 bg-slate-800/70 text-slate-200 hover:border-violet-500 hover:bg-violet-600/20'
-                        }`}
-                        style={{ transformStyle: 'preserve-3d' }}
-                      >
-                        <span className="text-[9px] font-bold uppercase tracking-widest text-slate-500 mb-1">{side === 'a' ? 'A' : 'B'}</span>
-                        {term}
-                        {abPicked === side && (
-                          <motion.span
-                            initial={{ scale: 0, rotate: -90 }}
-                            animate={{ scale: 1, rotate: 0 }}
-                            transition={{ type: 'spring', stiffness: 500, damping: 20 }}
-                            className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-emerald-500 text-white flex items-center justify-center"
-                          >
-                            <Check className="w-3.5 h-3.5" />
-                          </motion.span>
-                        )}
-                      </motion.button>
-                    ))}
-                  </div>
-                  <p className="text-center text-[10px] text-slate-600 mt-4">
-                    Your picks help the admin approve the best suggestions faster
-                  </p>
-                </div>
-              )}
-            </div>
+            <AbTrainer abPair={abPair} abPicked={abPicked} pickAb={pickAb} />
           )}
         </div>
       )}
@@ -3032,6 +3000,19 @@ const BetaPinLayer = () => {
               <FabLabel>Beta</FabLabel>
             </div>
           )}
+          {!isAdmin && (
+            <div className="flex flex-col w-12 items-center gap-1">
+              <button
+                data-beta-tour="train-fab"
+                onClick={() => { setTrainOpen((o) => !o); if (!trainOpen) { setAbPair(null); loadAbPair(); } }}
+                className={`w-11 h-11 rounded-full shadow-xl flex items-center justify-center transition relative ${trainOpen ? 'bg-violet-600 text-white' : 'bg-gradient-to-br from-violet-600 to-fuchsia-700 text-white hover:from-violet-500 hover:to-fuchsia-600'}`}
+                title="Help train MDL — pick the better word, earn points"
+              >
+                <Brain className="w-5 h-5" />
+              </button>
+              <FabLabel>Train</FabLabel>
+            </div>
+          )}
           {isAdmin && (
             <div className="flex flex-col w-12 items-center gap-1">
               <button
@@ -3041,10 +3022,13 @@ const BetaPinLayer = () => {
                 title="Admin Viewer — pins, messages & polls"
               >
                 <MessageSquare className="w-5 h-5" />
-                {openPinCount > 0 && (
+                {openPinCount + chatUnread > 0 && (
                   <span className="absolute -top-1 -right-1 bg-red-500 text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] px-1 flex items-center justify-center border-2 border-slate-900">
-                    {openPinCount}
+                    {openPinCount + chatUnread}
                   </span>
+                )}
+                {chatUnread > 0 && (
+                  <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-amber-400 border-2 border-slate-900" title={`${chatUnread} new chatroom message${chatUnread === 1 ? '' : 's'}`} />
                 )}
               </button>
               <FabLabel>Admin</FabLabel>
@@ -3079,7 +3063,7 @@ const BetaPinLayer = () => {
                 </span>
               )}
             </button>
-            <FabLabel>Pin</FabLabel>
+            <FabLabel>{pinQuota ? `${Math.max(0, pinQuota.limit - pinQuota.used)} left` : 'Pin'}</FabLabel>
           </div>
 
           {/* Collapse — red tint marks this as the BETA stack's handle.
@@ -3270,6 +3254,18 @@ const BetaPinLayer = () => {
       {isAdmin && trainingOpen && <TrainingFloatPanel onClose={() => setTrainingOpen(false)} />}
       {isAdmin && reviewOpen && <ReviewFloatPanel onClose={() => setReviewOpen(false)} />}
 
+      {/* Tester MDL-train float — same A/B trainer as the viewer tab,
+          one click away via the Train stack button */}
+      {!isAdmin && trainOpen && (
+        <TrainFloatPanel
+          abPair={abPair}
+          abPicked={abPicked}
+          pickAb={pickAb}
+          onClose={() => setTrainOpen(false)}
+          floatSide={floatSide}
+        />
+      )}
+
       {/* Service status popover — sits beside the admin rail */}
       {isAdmin && svcOpen && !dropMode && !moving && !railCollapsed && (
         <div
@@ -3337,10 +3333,22 @@ const BetaPinLayer = () => {
                 <button
                   key={t}
                   data-beta-tour={`admin-tab-${t}`}
-                  onClick={() => { trackClick('beta.adminViewer.tab', { tab: t }); setTab(t); }}
-                  className={`text-sm px-3 py-1.5 rounded-lg ${tab === t ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}
+                  onClick={() => {
+                    trackClick('beta.adminViewer.tab', { tab: t });
+                    setTab(t);
+                    if (t === 'chat') {
+                      setChatUnread(0);
+                      if (chatLatest.current) localStorage.setItem('beta_chat_seen_id', String(chatLatest.current));
+                    }
+                  }}
+                  className={`relative text-sm px-3 py-1.5 rounded-lg ${tab === t ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}
                 >
                   {label}
+                  {t === 'chat' && chatUnread > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-amber-400 text-slate-900 text-[9px] font-bold flex items-center justify-center">
+                      {chatUnread > 99 ? '99+' : chatUnread}
+                    </span>
+                  )}
                 </button>
               ))}
             </ScrollStrip>

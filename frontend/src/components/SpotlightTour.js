@@ -137,7 +137,9 @@ const SpotlightTour = ({
   // Autoplay ("video") mode — advance on a timer scaled to step content.
   const stepMs = 3500 + (stepDef?.instructions?.length || 0) * 1400;
   useEffect(() => {
-    if (!autoPlay) return undefined;
+    // requireClick steps pause autoplay — skipping a click-the-thing step
+    // would defeat the point of it.
+    if (!autoPlay || stepDef?.requireClick) return undefined;
     const t = setTimeout(nextStep, stepMs);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -248,6 +250,33 @@ const SpotlightTour = ({
             />
           )}
         </>
+      )}
+
+      {/* Click-through hotspot — requireClick steps: an invisible window
+          over the target that forwards the real click (so the feature
+          actually runs) and advances the tour. */}
+      {targetRect && stepDef.requireClick && (
+        <button
+          type="button"
+          className="fixed z-[10003] cursor-pointer bg-transparent border-0 p-0"
+          style={{
+            left: targetRect.left - 8, top: targetRect.top - 8,
+            width: targetRect.width + 16, height: targetRect.height + 16,
+          }}
+          aria-label={`Click ${stepDef.title}`}
+          onClick={(e) => {
+            const hole = e.currentTarget;
+            hole.style.pointerEvents = 'none';
+            const el = document.elementFromPoint(e.clientX, e.clientY);
+            if (el) {
+              el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: e.clientX, clientY: e.clientY }));
+              el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: e.clientX, clientY: e.clientY }));
+            }
+            hole.style.pointerEvents = 'auto';
+            // Let the real feature react (open the panel etc.) before advancing
+            setTimeout(nextStep, 150);
+          }}
+        />
       )}
 
       {/* Connector line — draws itself from the box edge to the element. */}
@@ -421,6 +450,12 @@ const SpotlightTour = ({
               </div>
               <span className="text-sm text-gray-400">{currentStep + 1}/{steps.length}</span>
             </div>
+            {stepDef.requireClick ? (
+              <div className="px-4 py-2.5 rounded-lg bg-blue-600/15 text-blue-600 dark:text-blue-400 text-sm font-bold flex items-center gap-1.5">
+                <MousePointer2 className="w-4 h-4 animate-bounce" />
+                Click the highlighted button to continue
+              </div>
+            ) : (
             <motion.button
               key={`next-${nudge}`}
               type="button"
@@ -432,6 +467,7 @@ const SpotlightTour = ({
               {currentStep === steps.length - 1 ? 'Done' : 'Next'}
               {currentStep === steps.length - 1 ? <Check className="w-5 h-5" /> : <ChevronRight className="w-5 h-5" />}
             </motion.button>
+            )}
           </div>
         </motion.div>
       </div>

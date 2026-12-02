@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { MapPin, ArrowRight, Check, SkipForward, EyeOff, Edit2, Undo, X, Plus, Minus, Eye, FileText, AlertCircle, Store, HelpCircle, DollarSign, ArrowLeft, MoreHorizontal } from 'lucide-react';
+import { MapPin, ArrowRight, Check, SkipForward, EyeOff, Edit2, Undo, X, Plus, Minus, Eye, FileText, AlertCircle, Store, HelpCircle, DollarSign, ArrowLeft, MoreHorizontal, Repeat } from 'lucide-react';
 import WidgetChip from './WidgetChip';
 import { motion, AnimatePresence } from 'framer-motion';
 import { formatQuantityPlain } from '../utils/formatQuantity';
@@ -35,7 +35,8 @@ const NextItemSuggestionContent = ({
   nextItem, 
   sameAisleItems = [], 
   onCheck, 
-  onSkip, 
+  onCycle,
+  onSkip,
   onHide, 
   onCopyMove, 
   onJumpToItem, 
@@ -395,6 +396,7 @@ const NextItemSuggestionContent = ({
 
   // Shared "more actions" list - radial menu on desktop/tablet, sheet on mobile
   const moreActions = [
+    onSkip && { icon: SkipForward, label: 'Skip', onClick: () => onSkip(nextItem), color: 'bg-gradient-to-br from-orange-600 to-orange-700 hover:from-orange-700 hover:to-orange-800', show: true },
     onEdit && { icon: Edit2, label: 'Edit', onClick: () => onEdit(nextItem), color: 'bg-gradient-to-br from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700', show: true },
     onJumpToItem && { icon: ArrowRight, label: 'Go To', onClick: () => onJumpToItem(nextItem), color: 'bg-gradient-to-br from-purple-500 to-purple-600 hover:from-purple-600 hover:to-purple-700', show: true },
     { icon: ArrowLeft, label: 'Back', onClick: onBack, color: onBack ? 'bg-gradient-to-br from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800' : 'bg-gradient-to-br from-gray-400 to-gray-500', show: true },
@@ -437,7 +439,7 @@ const NextItemSuggestionContent = ({
               <span className="text-3xl">👋</span>
               <div>
                 <p className="font-bold text-sm">Looking for Next helps you shop faster!</p>
-                <p className="text-xs text-blue-100 mt-0.5">✓ Check off • ⏭️ Skip • ✏️ Edit • 🔢 Adjust quantity</p>
+                <p className="text-xs text-blue-100 mt-0.5">✓ Check off • 🔁 Cycle to next • ✏️ Edit • 🔢 Adjust quantity</p>
               </div>
             </div>
             <button onClick={hideGuide} className="hover:bg-blue-700 rounded-lg p-2 transition-colors flex-shrink-0">
@@ -1092,17 +1094,18 @@ const NextItemSuggestionContent = ({
 
           {/* Quick Actions - Clean Layout */}
           <div className="flex items-center justify-center gap-3">
-            {/* Skip Button */}
-            {onSkip && (
+            {/* Cycle Button — rotate to the next item; wraps around,
+                nothing gets hidden (real Skip lives in More actions) */}
+            {(onCycle || onSkip) && (
               <motion.button
                 whileTap={{ scale: 0.95 }}
                 whileHover={{ scale: 1.05 }}
-                onClick={() => onSkip(nextItem)}
+                onClick={() => (onCycle ? onCycle(nextItem) : onSkip(nextItem))}
                 className="flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-br from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 text-white rounded-xl font-semibold shadow-lg hover:shadow-xl transition-shadow min-h-[44px]"
-                title="Skip to next item"
+                title="Cycle to the next item — loops back around"
               >
-                <SkipForward className="w-5 h-5" />
-                <span className="text-sm sm:text-base">Skip</span>
+                <Repeat className="w-5 h-5" />
+                <span className="text-sm sm:text-base">Cycle</span>
               </motion.button>
             )}
             
@@ -1204,19 +1207,61 @@ const NextItemSuggestionContent = ({
                     </span>
                     <div className="flex-1 min-w-0">
                       <p className={`font-medium truncate ${
-                        item.is_checked 
-                          ? 'text-gray-500 dark:text-gray-400 line-through' 
+                        item.is_checked
+                          ? 'text-gray-500 dark:text-gray-400 line-through'
                           : 'text-gray-900 dark:text-white'
                       }`}>
                         {item.item_name}
                       </p>
-                      {item.quantity && (
-                        <p className="text-xs text-gray-500 dark:text-gray-400">
-                          {formatQuantityPlain(item.quantity)} {item.unit || ''}
-                        </p>
-                      )}
+                      {/* Detail chips — category / aisle / expiry so the row
+                          carries the same context as the main card */}
+                      <div className="flex items-center gap-1 flex-wrap mt-0.5">
+                        {(item.category_name || item.category) && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300">
+                            {item.category_name || item.category}
+                          </span>
+                        )}
+                        {item.aisle && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 dark:bg-purple-900/40 text-purple-700 dark:text-purple-300">
+                            Aisle {item.aisle}{item.aisle_name ? ` · ${item.aisle_name}` : ''}
+                          </span>
+                        )}
+                        {(item.expiration_date || item.expiry_date) && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300">
+                            {new Date(item.expiration_date || item.expiry_date).toLocaleDateString()}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
+
+                  {/* Quantity stepper — same handler as the main card */}
+                  {onQuantityChange && !item.is_checked && (
+                    <div className="flex items-center gap-1 flex-shrink-0 bg-gray-100 dark:bg-gray-700 rounded-lg px-1 py-0.5">
+                      <button
+                        onClick={() => onQuantityChange(item, -1)}
+                        className="w-6 h-6 rounded flex items-center justify-center text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 active:scale-90 transition-all"
+                        title="Decrease quantity"
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="text-xs font-bold text-gray-800 dark:text-gray-200 min-w-[2.5rem] text-center">
+                        {formatQuantityPlain(item.quantity || 1)}{item.unit ? ` ${item.unit}` : ''}
+                      </span>
+                      <button
+                        onClick={() => onQuantityChange(item, 1)}
+                        className="w-6 h-6 rounded flex items-center justify-center text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 active:scale-90 transition-all"
+                        title="Increase quantity"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                  {(!onQuantityChange || item.is_checked) && item.quantity && (
+                    <span className="text-xs text-gray-500 dark:text-gray-400 flex-shrink-0">
+                      {formatQuantityPlain(item.quantity)} {item.unit || ''}
+                    </span>
+                  )}
 
                   {/* Price if available */}
                   {item.price && (

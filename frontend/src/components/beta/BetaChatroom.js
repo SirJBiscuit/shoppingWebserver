@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Send, Trash2, Crown, ShieldOff } from 'lucide-react';
-import api from '../../services/api';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { Send, Trash2, Crown, ShieldOff, ImagePlus, Loader2, X } from 'lucide-react';
+import api, { imagesAPI } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import FormattedNote from '../FormattedNote';
 
@@ -25,7 +25,12 @@ const BetaChatroom = ({ tiers = {}, className = '' }) => {
   const [canChat, setCanChat] = useState(true);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState(null);
+  const [attachment, setAttachment] = useState(null); // {url, preview, name}
+  const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const listRef = useRef(null);
+  const fileRef = useRef(null);
+  const dragDepth = useRef(0);
   const lastId = useRef(0);
   const isAdmin = user?.is_admin === true;
 
@@ -62,13 +67,52 @@ const BetaChatroom = ({ tiers = {}, className = '' }) => {
     return () => clearInterval(id);
   }, [poll]);
 
+  // Screenshot pipeline — picker, drag-drop or paste all funnel here.
+  // Uploads via the shared images pipeline, then the URL rides the message.
+  const attachFile = useCallback(async (file) => {
+    if (!file?.type?.startsWith('image/')) {
+      setError('Only image files can be attached');
+      return;
+    }
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('image', file);
+      fd.append('image_type', 'chatroom');
+      const { data } = await imagesAPI.upload(fd);
+      const url = data.image_url;
+      if (!url) throw new Error('No image URL returned');
+      setAttachment({ url, preview: URL.createObjectURL(file), name: file.name || 'screenshot' });
+      setError(null);
+    } catch (e) {
+      setError(e.response?.data?.error || e.message || 'Upload failed');
+    } finally {
+      setUploading(false);
+    }
+  }, []);
+
+  const onDrop = (e) => {
+    e.preventDefault();
+    dragDepth.current = 0;
+    setDragging(false);
+    const file = e.dataTransfer?.files?.[0];
+    if (file) attachFile(file);
+  };
+
+  const onPaste = (e) => {
+    const file = [...(e.clipboardData?.items || [])].find((i) => i.type?.startsWith('image/'))?.getAsFile();
+    if (file) { e.preventDefault(); attachFile(file); }
+  };
+
   const send = async () => {
     const body = draft.trim();
-    if (!body || sending) return;
+    if ((!body && !attachment) || sending) return;
     setSending(true);
     try {
-      await api.post('/beta/messages/room', { body });
+      await api.post('/beta/messages/room', { body, image_url: attachment?.url || null });
       setDraft('');
+      if (attachment?.preview) URL.revokeObjectURL(attachment.preview);
+      setAttachment(null);
       await poll();
     } catch (e) {
       setError(e.response?.data?.error || 'Send failed');
@@ -92,7 +136,20 @@ const BetaChatroom = ({ tiers = {}, className = '' }) => {
   };
 
   return (
-    <div className={`flex flex-col bg-slate-900 border border-slate-700 rounded-xl overflow-hidden ${className}`}>
+    <div
+      className={`relative flex flex-col bg-slate-900 border rounded-xl overflow-hidden transition ${dragging ? 'border-blue-500 ring-2 ring-blue-500/40' : 'border-slate-700'} ${className}`}
+      onDragEnter={(e) => { e.preventDefault(); dragDepth.current += 1; setDragging(true); }}
+      onDragLeave={() => { dragDepth.current = Math.max(0, dragDepth.current - 1); if (!dragDepth.current) setDragging(false); }}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={onDrop}
+    >
+      {dragging && (
+        <div className="absolute inset-0 z-10 flex items-center justify-center bg-blue-600/20 backdrop-blur-[1px] pointer-events-none">
+          <div className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900/90 border border-blue-500 text-blue-300 text-sm font-semibold">
+            <ImagePlus className="w-5 h-5" /> Drop screenshot to attach
+          </div>
+        </div>
+      )}
       <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-800">
         <span className="text-[11px] font-bold uppercase tracking-wider text-amber-400">Listzy Beta Chatroom</span>
         {error && <span className="text-[10px] text-red-400 ml-auto">{error}</span>}
@@ -120,7 +177,17 @@ const BetaChatroom = ({ tiers = {}, className = '' }) => {
                     {new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                   </span>
                 </div>
-                <div className="text-sm text-slate-200 break-words"><FormattedNote text={m.body} /></div>
+                {m.body && <div className="text-sm text-slate-200 break-words"><FormattedNote text={m.body} /></div>}
+                {m.image_url && (
+                  <a href={m.image_url} target="_blank" rel="noreferrer" className="block mt-1 max-w-[260px]">
+                    <img
+                      src={m.image_url}
+                      alt="screenshot"
+                      className="rounded-lg border border-slate-700 max-h-40 w-auto object-cover hover:border-blue-500 transition"
+                      loading="lazy"
+                    />
+                  </a>
+                )}
               </div>
               {(isAdmin || mine) && (
                 <button
@@ -143,20 +210,42 @@ const BetaChatroom = ({ tiers = {}, className = '' }) => {
       </div>
 
       <div className="border-t border-slate-800 p-2">
+        {attachment && (
+          <div className="flex items-center gap-2 mb-2 px-2 py-1.5 rounded-lg bg-slate-800 border border-slate-700">
+            <img src={attachment.preview} alt="" className="w-10 h-10 rounded object-cover" />
+            <span className="text-[11px] text-slate-400 truncate flex-1">{attachment.name}</span>
+            <button type="button" onClick={() => { URL.revokeObjectURL(attachment.preview); setAttachment(null); }}
+              className="p-1 rounded text-slate-500 hover:text-red-400" title="Remove attachment">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
         {canChat ? (
           <div className="flex gap-1.5">
+            <input type="file" ref={fileRef} accept="image/*" className="hidden"
+              onChange={(e) => { attachFile(e.target.files?.[0]); e.target.value = ''; }} />
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              disabled={uploading}
+              className="px-2.5 py-2 rounded-lg bg-slate-800 border border-slate-700 text-slate-400 hover:text-blue-400 hover:border-blue-500 transition disabled:opacity-40"
+              title="Attach a screenshot — or drag one in / paste"
+            >
+              {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImagePlus className="w-4 h-4" />}
+            </button>
             <input
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
-              placeholder={isAdmin ? 'Message the beta testers…' : 'Message the room…'}
+              onPaste={onPaste}
+              placeholder={isAdmin ? 'Message the beta testers…' : 'Message the room… (drop/paste a screenshot)'}
               maxLength={2000}
               className="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
             />
             <button
               type="button"
               onClick={send}
-              disabled={sending || !draft.trim()}
+              disabled={sending || (!draft.trim() && !attachment)}
               className="px-3 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40 transition"
               title="Send"
             >

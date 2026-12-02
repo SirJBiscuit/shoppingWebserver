@@ -442,7 +442,7 @@ const BetaTesterManagementCFS = ({ config = {}, isEditing = false, onConfigChang
         <div className="bg-white dark:bg-gray-800 rounded-xl p-4 shadow-lg">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-sm text-gray-600 dark:text-gray-400">Total Feedback</p>
+              <p className="text-sm text-gray-600 dark:text-gray-400">Feedback + Pins</p>
               <p className="text-2xl font-bold text-blue-600">{totalFeedback}</p>
             </div>
             <MessageSquare className="w-8 h-8 text-blue-600" />
@@ -1231,7 +1231,7 @@ const TesterSidebar = ({ tester, qualityScore, activityLevel, onClose, onSendTha
           {[
             { Icon: Package, label: 'Items', value: tester.items_added || 0, kind: 'item', tint: 'from-blue-500 to-blue-600' },
             { Icon: MapPin, label: 'Aisles', value: tester.aisles_reported || 0, kind: 'aisle', tint: 'from-green-500 to-emerald-600' },
-            { Icon: MessageSquare, label: 'Feedback', value: tester.feedback_count || 0, kind: 'feedback', tint: 'from-violet-500 to-purple-600' },
+            { Icon: MessageSquare, label: 'Feedback + Pins', value: tester.feedback_count || 0, kind: 'feedback', tint: 'from-violet-500 to-purple-600' },
           ].map(({ Icon, label, value, kind, tint }) => (
             <button
               key={kind}

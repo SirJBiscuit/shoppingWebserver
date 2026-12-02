@@ -223,6 +223,32 @@ router.get('/icon-quota', authenticateToken, async (req, res) => {
   }
 });
 
+// ---- Admin: upload audit — who uploaded what --------------------------
+// Every image in the system with its owner, newest first. Powers the
+// "who uploaded what" surface in the admin rail.
+router.get('/admin/all', authenticateToken, async (req, res) => {
+  try {
+    if (!req.user.isAdmin) return res.status(403).json({ error: 'Admin only' });
+    const { image_type } = req.query;
+    const params = [];
+    let sql = `SELECT i.id, i.user_id, u.username, i.image_url, i.thumbnail_url,
+                      i.image_type, i.related_id, i.file_size, i.shared_status,
+                      i.created_at
+               FROM images i
+               LEFT JOIN users u ON u.id = i.user_id`;
+    if (image_type) {
+      params.push(image_type);
+      sql += ` WHERE i.image_type = $${params.length}`;
+    }
+    sql += ' ORDER BY i.created_at DESC LIMIT 500';
+    const { rows } = await db.query(sql, params);
+    res.json({ images: rows });
+  } catch (error) {
+    console.error('Admin images audit error:', error);
+    res.status(500).json({ error: 'Failed to load uploads' });
+  }
+});
+
 // ---- Admin: shared icon review ---------------------------------------
 
 // Pending shared icons for the MDL admin panel

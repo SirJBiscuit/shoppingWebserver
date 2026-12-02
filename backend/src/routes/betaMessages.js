@@ -279,7 +279,7 @@ router.get('/room', authenticateToken, async (req, res) => {
 
     const after = parseInt(req.query.after, 10);
     const params = [];
-    let sql = `SELECT m.id, m.body, m.created_at, m.sender_id,
+    let sql = `SELECT m.id, m.body, m.image_url, m.created_at, m.sender_id,
                       s.username AS sender_username, s.is_admin AS sender_is_admin,
                       bt.beta_username, bt.display_name
                FROM beta_chatroom_messages m
@@ -303,7 +303,8 @@ router.get('/room', authenticateToken, async (req, res) => {
   }
 });
 
-// POST /api/beta/messages/room { body } — post to the room.
+// POST /api/beta/messages/room { body, image_url? } — post to the room.
+// image_url comes from /api/images/upload (a /storage path or full URL).
 router.post('/room', authenticateToken, async (req, res) => {
   try {
     const gate = await roomGate(req.user.id, req.user.isAdmin);
@@ -312,17 +313,39 @@ router.post('/room', authenticateToken, async (req, res) => {
       return res.status(403).json({ error: 'Chat access has been disabled for your account' });
     }
     const body = String(req.body?.body || '').trim();
-    if (!body || body.length > 2000) {
-      return res.status(400).json({ error: 'Message required (max 2000 chars)' });
+    const imageUrl = typeof req.body?.image_url === 'string' && req.body.image_url.length <= 1000
+      ? req.body.image_url.trim() : null;
+    // Body may be empty when the message is just a screenshot.
+    if ((!body && !imageUrl) || body.length > 2000) {
+      return res.status(400).json({ error: 'Message or image required (max 2000 chars)' });
     }
     const { rows } = await db.query(
-      'INSERT INTO beta_chatroom_messages (sender_id, body) VALUES ($1, $2) RETURNING *',
-      [req.user.id, body]
+      'INSERT INTO beta_chatroom_messages (sender_id, body, image_url) VALUES ($1, $2, $3) RETURNING *',
+      [req.user.id, body || '', imageUrl]
     );
     res.status(201).json(rows[0]);
   } catch (e) {
     console.error('Beta chatroom send error:', e);
     res.status(500).json({ error: 'Failed to send message' });
+  }
+});
+
+// GET /api/beta/messages/room/unread?after=<id> — lightweight badge poll:
+// count of room messages newer than `after`, excluding the caller's own.
+router.get('/room/unread', authenticateToken, async (req, res) => {
+  try {
+    const gate = await roomGate(req.user.id, req.user.isAdmin);
+    if (!gate.allowed) return res.status(403).json({ error: gate.msg });
+    const after = parseInt(req.query.after, 10) || 0;
+    const { rows } = await db.query(
+      `SELECT COUNT(*)::int AS count, COALESCE(MAX(id), 0) AS latest_id
+       FROM beta_chatroom_messages
+       WHERE deleted_at IS NULL AND id > $1 AND sender_id <> $2`,
+      [after, req.user.id]
+    );
+    res.json({ count: rows[0].count, latestId: rows[0].latest_id });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to check unread' });
   }
 });
 

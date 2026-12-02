@@ -321,6 +321,12 @@ const Dashboard = () => {
   const [showListPanel, setShowListPanel] = useState(false);
   const [skippedItems, setSkippedItems] = useState([]);
   const [skippedItemsHistory, setSkippedItemsHistory] = useState([]);
+  // Rotation offset for the "Looking for Next" cycle button — unlike skip
+  // (which hides the item), cycling just moves the pointer so every
+  // unchecked item stays in the loop and comes back around.
+  const [cycleOffset, setCycleOffset] = useState(0);
+  // Fresh list → restart the rotation from the top.
+  useEffect(() => { setCycleOffset(0); setSkippedItems([]); setSkippedItemsHistory([]); }, [activeList?.id]);
   const [deletedItemsHistory, setDeletedItemsHistory] = useState([]);
   const [editingNextItem, setEditingNextItem] = useState(null);
   const [itemForNote, setItemForNote] = useState(null);
@@ -931,10 +937,18 @@ const Dashboard = () => {
 
   // Get next unchecked item for "Looking for Next" feature
   const getNextItem = () => {
-    const sortedItems = getSortedItems();
-    return sortedItems.find(item => item && !item.is_checked && !skippedItems.includes(item.id));
+    const unchecked = getSortedItems().filter(item => item && !item.is_checked && !skippedItems.includes(item.id));
+    if (unchecked.length === 0) return null;
+    return unchecked[cycleOffset % unchecked.length];
   };
-  
+
+  // Cycle — rotate to the following unchecked item; wraps around so
+  // nothing is hidden (skip still exists for true skips).
+  const cycleNextItem = () => {
+    const unchecked = getSortedItems().filter(item => item && !item.is_checked && !skippedItems.includes(item.id));
+    if (unchecked.length > 1) setCycleOffset(prev => (prev + 1) % unchecked.length);
+  };
+
   // Skip current item and move to next
   const skipNextItem = () => {
     const nextItem = getNextItem();
@@ -1166,20 +1180,9 @@ const Dashboard = () => {
 
   // Get peek at next item (after current)
   const getPeekNextItem = () => {
-    const sortedItems = getSortedItems();
-    const currentNext = getNextItem();
-    if (!currentNext) return null;
-    
-    const currentIndex = sortedItems.findIndex(item => item.id === currentNext.id);
-    if (currentIndex === -1) return null;
-    
-    // Find next unchecked item after current
-    for (let i = currentIndex + 1; i < sortedItems.length; i++) {
-      if (!sortedItems[i].is_checked && !skippedItems.includes(sortedItems[i].id)) {
-        return sortedItems[i];
-      }
-    }
-    return null;
+    const unchecked = getSortedItems().filter(item => item && !item.is_checked && !skippedItems.includes(item.id));
+    if (unchecked.length < 2) return null;
+    return unchecked[(cycleOffset + 1) % unchecked.length];
   };
 
   // Add note to item
@@ -2332,6 +2335,7 @@ const Dashboard = () => {
                     sameAisleItems={sameAisleItems}
                     onCheck={(item) => handleCheckItem(item || nextItem)}
                     onCopyMove={() => handleCopyMove(nextItem)}
+                    onCycle={cycleNextItem}
                     onSkip={skipNextItem}
                     onHide={() => setHideNextItem(true)}
                     onJumpToItem={() => scrollToItem(nextItem.id)}
