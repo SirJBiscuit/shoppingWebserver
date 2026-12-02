@@ -14,6 +14,23 @@ const api = axios.create({
   timeout: 20000,
 });
 
+export const apiErrorObservers = new Set();
+export const onApiError = (fn) => {
+  apiErrorObservers.add(fn);
+  return () => apiErrorObservers.delete(fn);
+};
+const notifyApiError = (error) => {
+  const info = {
+    url: error.config?.url || '',
+    method: (error.config?.method || '').toUpperCase(),
+    status: error.response?.status || 0,
+    message: error.response?.data?.error || error.message || 'API error',
+  };
+  apiErrorObservers.forEach((fn) => {
+    try { fn(info); } catch { /* telemetry must not break requests */ }
+  });
+};
+
 api.interceptors.request.use(
   (config) => {
     const token = localStorage.getItem('token');
@@ -86,6 +103,7 @@ api.interceptors.response.use(
     if ((deadToken || (status === 401 && !localStorage.getItem('token'))) && !isAuthEndpoint) {
       expireSession();
     }
+    notifyApiError(error);
     return Promise.reject(error);
   }
 );
@@ -106,6 +124,7 @@ axios.interceptors.response.use(
       goUpdating();
       return hangForRedirect();
     }
+    notifyApiError(error);
     return Promise.reject(error);
   }
 );

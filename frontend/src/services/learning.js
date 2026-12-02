@@ -1,4 +1,4 @@
-import api from './api';
+import api, { onApiError } from './api';
 
 /**
  * Learning DataStorage — client side of the user-learning event store.
@@ -67,6 +67,7 @@ const heartbeat = () => {
 export const startLearning = () => {
   if (started) return;
   started = true;
+  onApiError((info) => track('api.error', info));
   heartbeat();
   setInterval(heartbeat, 60000);
   document.addEventListener('visibilitychange', () => {

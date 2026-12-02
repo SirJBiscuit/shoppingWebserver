@@ -22,6 +22,7 @@ import {
   Search, SlidersHorizontal, ListChecks, StickyNote, MapPinned, Activity, Award, Brain
 } from 'lucide-react';
 import MdlFloatPanel from '../admin/MdlFloatPanel';
+import LearningAnalyticsFloatPanel from '../admin/LearningAnalyticsFloatPanel';
 
 // ---------------------------------------------------------------------------
 // BetaPinLayer — global beta feedback overlay
@@ -770,6 +771,7 @@ const BetaPinLayer = () => {
   const [svcOpen, setSvcOpen] = useState(false);
   const [btcsPanelOpen, setBtcsPanelOpen] = useState(false);
   const [mdlPanelOpen, setMdlPanelOpen] = useState(false);
+  const [analyticsOpen, setAnalyticsOpen] = useState(false);
   const railCollapsed = useRailCollapsed(); // the admin rail folds away to a tab above itself
   const [services, setServices] = useState(null);
   useEffect(() => {
@@ -1128,17 +1130,20 @@ const BetaPinLayer = () => {
     };
     const openBtcs = () => setBtcsPanelOpen(true);
     const openViewer = () => setPanelOpen(true);
+    const openAnalytics = () => setAnalyticsOpen(true);
     const toggleInspect = () => setInspectMode((v) => !v);
     const openGuide = () => setGuideOpen(true);
     window.addEventListener('beta:dropPinAt', onDropAt);
     window.addEventListener('beta:openBtcs', openBtcs);
     window.addEventListener('beta:openViewer', openViewer);
+    window.addEventListener('beta:openAnalytics', openAnalytics);
     window.addEventListener('beta:toggleInspect', toggleInspect);
     window.addEventListener('beta:openGuide', openGuide);
     return () => {
       window.removeEventListener('beta:dropPinAt', onDropAt);
       window.removeEventListener('beta:openBtcs', openBtcs);
       window.removeEventListener('beta:openViewer', openViewer);
+      window.removeEventListener('beta:openAnalytics', openAnalytics);
       window.removeEventListener('beta:toggleInspect', toggleInspect);
       window.removeEventListener('beta:openGuide', openGuide);
     };
@@ -3061,6 +3066,11 @@ const BetaPinLayer = () => {
             className={`p-2 rounded-lg transition ${mdlPanelOpen ? 'bg-violet-600/30 text-violet-300' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'}`}
             title="MDL terms — approve/reject/forget learned vocabulary (custom units, categories, aisles, icons)"
           ><Brain className="w-4 h-4" /></button>
+          <button
+            onClick={() => setAnalyticsOpen((v) => !v)}
+            className={`p-2 rounded-lg transition ${analyticsOpen ? 'bg-cyan-600/30 text-cyan-300' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'}`}
+            title="Usage Learning — user activity, funnels, widget usage, errors, tracking controls & export"
+          ><BarChart3 className="w-4 h-4" /></button>
           <div className="w-6 h-px bg-slate-700 my-0.5" />
           <button
             onClick={() => setStackHidden((v) => !v)}
@@ -3095,6 +3105,11 @@ const BetaPinLayer = () => {
       {/* MDL floating panel — learned-vocabulary review (rail Brain button) */}
       {isAdmin && mdlPanelOpen && (
         <MdlFloatPanel onClose={() => setMdlPanelOpen(false)} />
+      )}
+
+      {/* Usage Learning floating panel — analytics + tracking controls (rail BarChart button) */}
+      {isAdmin && analyticsOpen && (
+        <LearningAnalyticsFloatPanel onClose={() => setAnalyticsOpen(false)} />
       )}
 
       {/* Service status popover — sits beside the admin rail */}

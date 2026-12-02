@@ -14,8 +14,8 @@ const KIND_RE = /^[a-z0-9][a-z0-9._-]{0,39}$/;
 // ============================================================================
 
 const loadSettings = async () => {
-  const r = await db.query('SELECT enabled, disabled_kinds FROM learning_settings WHERE id = TRUE');
-  return r.rows[0] || { enabled: true, disabled_kinds: [] };
+  const r = await db.query('SELECT enabled, disabled_kinds, retention_days, collect_payloads FROM learning_settings WHERE id = TRUE');
+  return r.rows[0] || { enabled: true, disabled_kinds: [], retention_days: 90, collect_payloads: true };
 };
 
 const kindParams = (req) => {
@@ -58,7 +58,12 @@ router.post('/events', async (req, res) => {
     const tz = typeof req.body?.tz === 'string' ? req.body.tz.slice(0, 64) : null;
     const rows = list
       .filter((e) => KIND_RE.test(String(e?.kind || '')) && !disabled.has(e.kind))
-      .map((e) => [req.user.id, e.kind, JSON.stringify(typeof e.data === 'object' && e.data !== null ? e.data : {}), tz]);
+      .map((e) => [
+        req.user.id,
+        e.kind,
+        JSON.stringify(settings.collect_payloads !== false && typeof e.data === 'object' && e.data !== null ? e.data : {}),
+        tz,
+      ]);
     if (!rows.length) return res.json({ stored: 0 });
 
     await db.query(
@@ -66,7 +71,10 @@ router.post('/events', async (req, res) => {
        SELECT * FROM UNNEST($1::int[], $2::text[], $3::jsonb[], $4::text[])`,
       [rows.map((r) => r[0]), rows.map((r) => r[1]), rows.map((r) => r[2]), rows.map((r) => r[3])]
     );
-    await db.query("DELETE FROM user_learning_events WHERE user_id = $1 AND created_at < NOW() - INTERVAL '90 days'", [req.user.id]);
+    await db.query(
+      "DELETE FROM user_learning_events WHERE user_id = $1 AND created_at < NOW() - ($2::int * INTERVAL '1 day')",
+      [req.user.id, Math.min(Math.max(Number(settings.retention_days) || 90, 1), 365)]
+    );
     res.json({ stored: rows.length });
   } catch (error) {
     console.error('Learning event store failed:', error);
@@ -158,9 +166,13 @@ router.put('/admin/settings', isAdmin, async (req, res) => {
     const enabled = req.body?.enabled !== false;
     const disabledKinds = (Array.isArray(req.body?.disabledKinds) ? req.body.disabledKinds : [])
       .map(String).filter((k) => KIND_RE.test(k)).slice(0, 100);
+    const retentionDays = Math.min(Math.max(parseInt(req.body?.retentionDays, 10) || 90, 1), 365);
+    const collectPayloads = req.body?.collectPayloads !== false;
     await db.query(
-      `UPDATE learning_settings SET enabled = $1, disabled_kinds = $2, updated_at = NOW() WHERE id = TRUE`,
-      [enabled, disabledKinds]
+      `UPDATE learning_settings
+       SET enabled = $1, disabled_kinds = $2, retention_days = $3, collect_payloads = $4, updated_at = NOW()
+       WHERE id = TRUE`,
+      [enabled, disabledKinds, retentionDays, collectPayloads]
     );
     res.json(await loadSettings());
   } catch (error) {
@@ -228,6 +240,120 @@ router.get('/admin/events', isAdmin, async (req, res) => {
   } catch (error) {
     console.error('Admin learning events failed:', error);
     res.status(500).json({ error: 'Failed to load events' });
+  }
+});
+
+// GET /api/learning/admin/funnel — standard shopping usage funnel
+router.get('/admin/funnel', isAdmin, async (req, res) => {
+  try {
+    const filter = kindParams(req);
+    if (filter.error) return res.status(400).json({ error: filter.error });
+    const result = await db.query(
+      `SELECT e.user_id, e.kind, e.data
+       FROM user_learning_events e
+       JOIN users u ON u.id = e.user_id
+       ${filter.where}
+       ORDER BY e.created_at ASC
+       LIMIT 10000`,
+      filter.params
+    );
+    const stages = [
+      { id: 'app', label: 'Opened app', match: (r) => r.kind === 'app.page' },
+      { id: 'dashboard', label: 'Dashboard', match: (r) => r.kind === 'app.page' && ['/', '/dashboard'].includes(r.data?.path) },
+      { id: 'recipes', label: 'Recipes', match: (r) => r.kind === 'app.page' && r.data?.path === '/recipes' },
+      { id: 'unpack', label: 'Unpack / staging', match: (r) => r.kind === 'app.page' && r.data?.path === '/staging' },
+      { id: 'inventory', label: 'Home inventory', match: (r) => r.kind === 'app.page' && ['/pantry', '/pantry-new-v2'].includes(r.data?.path) },
+      { id: 'beta', label: 'Beta viewer action', match: (r) => r.kind === 'ui.click' && String(r.data?.target || '').startsWith('beta.') },
+    ];
+    const out = stages.map((s) => ({ ...s, users: new Set(), events: 0 }));
+    for (const row of result.rows) {
+      for (const stage of out) {
+        if (stage.match(row)) {
+          stage.users.add(row.user_id);
+          stage.events += 1;
+        }
+      }
+    }
+    let previousUsers = null;
+    res.json(out.map((stage) => {
+      const userCount = stage.users.size;
+      const conversion = previousUsers === null ? 100 : (previousUsers ? Math.round((userCount / previousUsers) * 100) : 0);
+      previousUsers = userCount;
+      return { id: stage.id, label: stage.label, users: userCount, events: stage.events, conversion };
+    }));
+  } catch (error) {
+    console.error('Admin learning funnel failed:', error);
+    res.status(500).json({ error: 'Failed to load funnel' });
+  }
+});
+
+// GET /api/learning/admin/widgets — widget usage by widget/action/user
+router.get('/admin/widgets', isAdmin, async (req, res) => {
+  try {
+    const filter = kindParams(req);
+    if (filter.error) return res.status(400).json({ error: filter.error });
+    const result = await db.query(
+      `SELECT e.user_id, u.username, e.data, e.created_at
+       FROM user_learning_events e
+       JOIN users u ON u.id = e.user_id
+       ${filter.where ? `${filter.where} AND` : 'WHERE'} e.kind = 'widget.use'
+       ORDER BY e.created_at DESC
+       LIMIT 5000`,
+      filter.params
+    );
+    const byKey = new Map();
+    for (const row of result.rows) {
+      const widgetId = String(row.data?.widgetId || 'unknown');
+      const action = String(row.data?.action || 'unknown');
+      const key = `${widgetId}:${action}`;
+      let k = byKey.get(key);
+      if (!k) {
+        k = { widgetId, action, count: 0, users: new Set(), lastSeen: row.created_at };
+        byKey.set(key, k);
+      }
+      k.count += 1;
+      k.users.add(row.username);
+      if (row.created_at > k.lastSeen) k.lastSeen = row.created_at;
+    }
+    res.json([...byKey.values()]
+      .map(({ users, ...r }) => ({ ...r, users: users.size, userNames: [...users].slice(0, 8) }))
+      .sort((a, b) => b.count - a.count));
+  } catch (error) {
+    console.error('Admin widget analytics failed:', error);
+    res.status(500).json({ error: 'Failed to load widget analytics' });
+  }
+});
+
+// GET /api/learning/admin/errors — API errors with the immediately preceding action
+router.get('/admin/errors', isAdmin, async (req, res) => {
+  try {
+    const filter = kindParams(req);
+    if (filter.error) return res.status(400).json({ error: filter.error });
+    const limit = Math.min(parseInt(req.query.limit, 10) || 50, 200);
+    filter.params.push(limit);
+    const result = await db.query(
+      `SELECT e.id, e.user_id, u.username, u.is_beta_tester, e.data, e.created_at,
+              prev.kind AS previous_kind, prev.data AS previous_data, prev.created_at AS previous_at
+       FROM user_learning_events e
+       JOIN users u ON u.id = e.user_id
+       LEFT JOIN LATERAL (
+         SELECT p.kind, p.data, p.created_at
+         FROM user_learning_events p
+         WHERE p.user_id = e.user_id
+           AND p.created_at <= e.created_at
+           AND p.kind <> 'api.error'
+         ORDER BY p.created_at DESC
+         LIMIT 1
+       ) prev ON TRUE
+       ${filter.where ? `${filter.where} AND` : 'WHERE'} e.kind = 'api.error'
+       ORDER BY e.created_at DESC
+       LIMIT $${filter.params.length}`,
+      filter.params
+    );
+    res.json(result.rows);
+  } catch (error) {
+    console.error('Admin error correlation failed:', error);
+    res.status(500).json({ error: 'Failed to load error analytics' });
   }
 });
 

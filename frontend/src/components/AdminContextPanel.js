@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   Bug, Copy, Info, EyeOff, LayoutDashboard, Activity, RefreshCw,
-  X, Check, ChevronUp, Shield, Crosshair, Award, Code, LocateFixed
+  X, Check, ChevronUp, Shield, Crosshair, Award, Code, LocateFixed, BarChart3
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useEditor } from '../contexts/EditorContext';
@@ -220,6 +220,8 @@ const AdminContextPanel = () => {
               <div className="my-1 border-t border-slate-700/60" />
               <CtxItem icon={Award} label="BTCS panel"
                 onClick={() => { window.dispatchEvent(new CustomEvent('beta:openBtcs')); setMenu(null); }} />
+              <CtxItem icon={BarChart3} label="Usage learning analytics"
+                onClick={() => { window.dispatchEvent(new CustomEvent('beta:openAnalytics')); setMenu(null); }} />
               <CtxItem icon={Activity} label="Beta viewer"
                 onClick={() => { window.dispatchEvent(new CustomEvent('beta:openViewer')); setMenu(null); }} />
               <CtxItem icon={Activity} label="Admin panel" onClick={() => { navigate('/admin'); setMenu(null); }} />
