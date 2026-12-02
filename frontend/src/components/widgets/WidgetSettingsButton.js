@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Settings2, RotateCcw } from 'lucide-react';
 import useWidgetSettings from '../../widgets/useWidgetSettings';
 import QuickTimePicker from '../ui/QuickTimePicker';
+import { trackWidget } from '../../services/learning';
 
 // time fields store minutes-of-day; legacy saves were plain hours (0-23)
 const toMins = (v, dfltH = 0) => {
@@ -39,11 +40,16 @@ const WidgetSettingsButton = ({ widgetId, fields = null, buttonClass = '' }) => 
 
   if (!shown.length) return null;
 
+  const save = (key, value) => {
+    setSetting(key, value);
+    trackWidget(widgetId, 'settings.save', { key });
+  };
+
   const field = (s) => {
     const common = 'w-full px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 focus:border-primary-500 focus:outline-none';
     if (s.type === 'select') {
       return (
-        <select value={values[s.key] ?? s.default} onChange={(e) => setSetting(s.key, e.target.value)} className={common}>
+        <select value={values[s.key] ?? s.default} onChange={(e) => save(s.key, e.target.value)} className={common}>
           {(s.options || []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
       );
@@ -53,7 +59,7 @@ const WidgetSettingsButton = ({ widgetId, fields = null, buttonClass = '' }) => 
         <input
           type="number" min={s.min} max={s.max}
           value={values[s.key] ?? s.default}
-          onChange={(e) => setSetting(s.key, Math.max(s.min ?? 0, Math.min(s.max ?? 99, parseInt(e.target.value, 10) || 0)))}
+          onChange={(e) => save(s.key, Math.max(s.min ?? 0, Math.min(s.max ?? 99, parseInt(e.target.value, 10) || 0)))}
           className={common}
         />
       );
@@ -62,7 +68,7 @@ const WidgetSettingsButton = ({ widgetId, fields = null, buttonClass = '' }) => 
       return (
         <QuickTimePicker
           value={toMins(values[s.key], s.default)}
-          onChange={(m) => setSetting(s.key, m)}
+          onChange={(m) => save(s.key, m)}
           format24={values.format === '24h'}
         />
       );
@@ -71,7 +77,7 @@ const WidgetSettingsButton = ({ widgetId, fields = null, buttonClass = '' }) => 
       return (
         <input
           type="checkbox" checked={values[s.key] ?? s.default}
-          onChange={(e) => setSetting(s.key, e.target.checked)}
+          onChange={(e) => save(s.key, e.target.checked)}
           className="accent-primary-600"
         />
       );
@@ -79,7 +85,7 @@ const WidgetSettingsButton = ({ widgetId, fields = null, buttonClass = '' }) => 
     return (
       <input
         type="text" value={values[s.key] ?? s.default}
-        onChange={(e) => setSetting(s.key, e.target.value)}
+        onChange={(e) => save(s.key, e.target.value)}
         className={common}
       />
     );
@@ -89,7 +95,7 @@ const WidgetSettingsButton = ({ widgetId, fields = null, buttonClass = '' }) => 
     <div ref={wrapRef} className="relative" data-no-drag>
       <button
         type="button"
-        onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }}
+        onClick={(e) => { e.stopPropagation(); trackWidget(widgetId, 'settings.open', { fields: shown.map((s) => s.key) }); setOpen((o) => !o); }}
         title="Widget settings"
         className={`p-1 rounded-md transition-colors ${open ? 'text-primary-500 bg-primary-50 dark:bg-primary-900/30' : 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'} ${buttonClass}`}
       >

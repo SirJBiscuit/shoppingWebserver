@@ -12,6 +12,7 @@ import BtcsFloatPanel from '../admin/BtcsFloatPanel';
 import BetaOnboarding, { betaOnboardingKey } from './BetaOnboarding';
 import { pinDisplayPos, usePinLayerTick, selectorFor, describeElement } from '../../utils/pinLayer';
 import { useViewerDock } from '../../hooks/useViewerDock';
+import { trackClick } from '../../services/learning';
 import {
   MapPin, Plus, X, Eye, EyeOff, MessageSquare, ChevronRight,
   Check, Clock, Trash2, Layers, ExternalLink,
@@ -2461,7 +2462,7 @@ const BetaPinLayer = () => {
                 <button
                   key={t}
                   data-beta-tour={`tab-${t}`}
-                  onClick={() => setTesterTab(t)}
+                  onClick={() => { trackClick('beta.viewer.tab', { tab: t }); setTesterTab(t); }}
                   className={`text-sm px-3 py-1.5 rounded-lg ${testerTab === t ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}
                 >
                   {label}
@@ -3163,7 +3164,7 @@ const BetaPinLayer = () => {
                 <button
                   key={t}
                   data-beta-tour={`admin-tab-${t}`}
-                  onClick={() => setTab(t)}
+                  onClick={() => { trackClick('beta.adminViewer.tab', { tab: t }); setTab(t); }}
                   className={`text-sm px-3 py-1.5 rounded-lg ${tab === t ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}
                 >
                   {label}

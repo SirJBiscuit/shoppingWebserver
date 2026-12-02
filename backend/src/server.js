@@ -177,6 +177,8 @@ app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
+app.use('/api/learning', require('./routes/learning'));
+
 // Unknown /api path — counts toward the scan ban (bots probing random
 // endpoints rack up failures fast; one legit typo won't).
 app.use('/api', ipGuard.notFoundGuard);

@@ -20,6 +20,7 @@ import SoundBindings from './components/SoundBindings';
 import AdminContextPanel from './components/AdminContextPanel';
 import ErrorBoundary from './components/ErrorBoundary';
 import soundsAPI from './services/soundsAPI';
+import { startLearning, track } from './services/learning';
 import soundManager from './utils/soundEffects';
 
 // Lazy load pages for better performance
@@ -147,6 +148,14 @@ const AnimatedRoutes = () => {
 };
 
 // Wrapper to provide EditorProvider with user context
+const LearningPageTracker = () => {
+  const location = useLocation();
+  useEffect(() => {
+    track('app.page', { path: location.pathname });
+  }, [location.pathname]);
+  return null;
+};
+
 const AppWithEditor = () => {
   const { user } = useAuth();
 
@@ -155,6 +164,7 @@ const AppWithEditor = () => {
   // the manager synthesizes fallbacks for anything missing.
   useEffect(() => {
     if (!user) return;
+    startLearning();
     soundsAPI.getPlayConfig()
       .then((cfg) => soundManager.applyConfig(cfg))
       .catch(() => {});
@@ -163,6 +173,7 @@ const AppWithEditor = () => {
   return (
     <EditorProvider userId={user?.is_admin ? user.id : null}>
       <Router>
+        <LearningPageTracker />
         {/* <UpdateChecker /> */} {/* Disabled - backburner component */}
         <UpdateNotification />
         <UpdateBanner />

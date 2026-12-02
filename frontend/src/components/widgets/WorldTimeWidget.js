@@ -5,6 +5,7 @@ import { widgetById } from '../../widgets/widgetSchema';
 import WidgetSettingsButton from './WidgetSettingsButton';
 import QuickTimePicker from '../ui/QuickTimePicker';
 import QuickDatePicker from '../ui/QuickDatePicker';
+import { fetchSummary, activeWindowFromHours, trackWidget } from '../../services/learning';
 
 // Reuse the friend timezone list from the schema for the profile editor.
 const TZ_OPTIONS = widgetById('world-time')?.settings.find((s) => s.key === 'friendZone')?.options || [];
@@ -139,11 +140,25 @@ const WorldTimeWidget = () => {
   const onlineEndM = predicted ? predicted.to : (friend?.onlineEndM ?? toMins(values.friendOnlineEnd, 23));
   const [friendsOpen, setFriendsOpen] = useState(false);
   const [friendDraft, setFriendDraft] = useState(null); // {idx,name,zone,wakeM,sleepM,onlineStartM,onlineEndM,observed}
+  const [learnedActive, setLearnedActive] = useState(null);
   const [now, setNow] = useState(() => new Date());
+  const learnedMine = learnedActive ? clampSegs(learnedActive.from, learnedActive.to) : [];
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    fetchSummary()
+      .then((summary) => {
+        const active = (summary || []).find((item) => item.kind === 'app.active');
+        const window = active ? activeWindowFromHours(active.hours || {}) : null;
+        if (alive) setLearnedActive(window ? { ...window, count: active.count } : null);
+      })
+      .catch(() => {});
+    return () => { alive = false; };
   }, []);
 
   useEffect(() => {
@@ -269,7 +284,7 @@ const WorldTimeWidget = () => {
         <div className="relative">
           <button
             type="button"
-            onClick={() => setFriendsOpen((o) => !o)}
+            onClick={() => { trackWidget('world-time', 'profiles.open'); setFriendsOpen((o) => !o); }}
             title="Friend profiles"
             className={`flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-md transition-colors ${friendsOpen ? 'bg-primary-100 dark:bg-primary-900/40 text-primary-600 dark:text-primary-300' : 'bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400 hover:text-primary-600 dark:hover:text-primary-300'}`}
           >
@@ -439,7 +454,7 @@ const WorldTimeWidget = () => {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setFriendDraft({ ...friendDraft, observed: [...(friendDraft.observed || []), { date: new Date().toISOString().slice(0, 10), mode: 'dur', start: friendDraft.onlineStartM ?? 1020, dur: 120 }] })}
+                      onClick={() => { trackWidget('world-time', 'profile.log.add'); setFriendDraft({ ...friendDraft, observed: [...(friendDraft.observed || []), { date: new Date().toISOString().slice(0, 10), mode: 'dur', start: friendDraft.onlineStartM ?? 1020, dur: 120 }] }); }}
                       className="mt-1.5 w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg border border-dashed border-primary-400/60 text-[11px] font-semibold text-primary-600 dark:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/30 transition-colors"
                     >
                       <Plus className="w-3.5 h-3.5" /> Log an entry
@@ -455,6 +470,7 @@ const WorldTimeWidget = () => {
                         if (friendDraft.idx >= 0) next[friendDraft.idx] = entry; else next.push(entry);
                         setSetting('friends', next);
                         setSetting('activeFriend', friendDraft.idx >= 0 ? friendDraft.idx : next.length - 1);
+                        trackWidget('world-time', friendDraft.idx >= 0 ? 'profile.save' : 'profile.add', { name: entry.name, observed: entry.observed.length });
                         setFriendDraft(null);
                       }}
                       className="flex-1 py-1.5 rounded-lg text-xs font-semibold bg-primary-600 text-white disabled:opacity-50"
@@ -475,7 +491,7 @@ const WorldTimeWidget = () => {
         </div>
         <button
           type="button"
-          onClick={() => setSetting('format', is24h ? '12h' : '24h')}
+          onClick={() => { const next = is24h ? '12h' : '24h'; trackWidget('world-time', 'format.toggle', { format: next }); setSetting('format', next); }}
           title={`Switch to ${is24h ? '12' : '24'}-hour time`}
           className="ml-auto text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400 hover:bg-primary-100 dark:hover:bg-primary-900/40 hover:text-primary-600 dark:hover:text-primary-300 transition-colors"
         >
@@ -521,6 +537,7 @@ const WorldTimeWidget = () => {
           <span><i className="inline-block w-2 h-2 rounded-sm bg-emerald-500/70 mr-1" />awake</span>
           <span><i className="inline-block w-2 h-2 rounded-sm bg-amber-400/70 mr-1" />usually online</span>
           <span><i className="inline-block w-2 h-2 rounded-sm bg-indigo-400/70 mr-1" />your work</span>
+          {learnedMine.length > 0 && <span><i className="inline-block w-2 h-2 rounded-sm bg-cyan-300/80 mr-1" />learned active</span>}
         </div>
       </div>
 
@@ -544,6 +561,9 @@ const WorldTimeWidget = () => {
               ))}
               {lunchMine.map((s) => (
                 <div key={`ml${s.from}`} className="absolute bottom-0 h-1 bg-indigo-200/80" style={{ left: `${(s.from / 1440) * 100}%`, width: `${((s.to - s.from) / 1440) * 100}%` }} />
+              ))}
+              {learnedMine.map((s) => (
+                <div key={`ma-learned${s.from}`} className="absolute top-0 h-0.5 bg-cyan-300/90" style={{ left: `${(s.from / 1440) * 100}%`, width: `${((s.to - s.from) / 1440) * 100}%` }} />
               ))}
               <div className="absolute top-0 bottom-0 w-0.5 bg-white/90" style={{ left: `${(my.mins / 1440) * 100}%` }} />
             </div>

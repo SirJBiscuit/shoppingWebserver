@@ -4,7 +4,7 @@ import {
   Settings, RefreshCw, Download, Server, Database, 
   GitBranch, Package, ShoppingCart, ChefHat, LogOut,
   CheckCircle, XCircle, AlertCircle, Terminal, Play, Flag,
-  Crown, Users, Layout, Volume2, Folder, Sparkles, ShieldAlert, KeyRound
+  Crown, Users, Layout, Volume2, Folder, Sparkles, ShieldAlert, KeyRound, BarChart3
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
@@ -18,6 +18,7 @@ import ChangelogPanel from '../components/admin/ChangelogPanel';
 import PriceReviewPanel from '../components/admin/PriceReviewPanel';
 import ServiceStatus from '../components/admin/ServiceStatus';
 import QuickLoginSetup from '../components/admin/QuickLoginSetup';
+import LearningAnalyticsPanel from '../components/admin/LearningAnalyticsPanel';
 // import UserManagement from '../backburner/components/UserManagement'; // Disabled - will rebuild with CFS
 // import DashboardEditor from '../backburner/components/DashboardEditor'; // Disabled - replaced by AES
 import SoundPanel from '../components/admin/SoundPanel';
@@ -219,6 +220,7 @@ const AdminNew = () => {
   const tabs = [
     { id: 'system', name: 'System & Updates', icon: Server },
     { id: 'features', name: 'Feature Management', icon: Flag },
+    { id: 'learning', name: 'Usage Learning', icon: BarChart3 },
     { id: 'users', name: 'User Management', icon: Users },
     { id: 'services', name: 'Services', icon: Server },
     { id: 'security', name: 'Security', icon: KeyRound },
@@ -482,6 +484,13 @@ const AdminNew = () => {
             {activeTab === 'features' && (
               <div className="card">
                 <FeatureManagementVisual />
+              </div>
+            )}
+
+            {/* Usage Learning Tab */}
+            {activeTab === 'learning' && (
+              <div className="card">
+                <LearningAnalyticsPanel />
               </div>
             )}
 
