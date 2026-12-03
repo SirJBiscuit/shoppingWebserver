@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Store, Search, Trash2, RefreshCw, MapPin, Heart, User } from 'lucide-react';
+import { Store, Search, Trash2, RefreshCw, MapPin, Heart, User, Newspaper, Plus } from 'lucide-react';
 import AdminFloatShell from './AdminFloatShell';
 import ConfirmModal from '../../limbo/modals/ConfirmModal';
 import api from '../../services/api';
@@ -7,13 +7,27 @@ import api from '../../services/api';
 /**
  * StoresFloatPanel — the retired "Manage Stores" sidebar surface as a rail
  * panel: every store_location in the system, who owns it, who favorites
- * it, and removal for dead/duplicate entries.
+ * it, and removal for dead/duplicate entries. The Flyers tab is the manual
+ * weekly-ad entry path — store_flyers rows feed /deals/weekly-ads and the
+ * MDL training harvester (scraped_data items become vocabulary candidates).
  */
 const StoresFloatPanel = ({ onClose }) => {
   const [stores, setStores] = useState([]);
   const [q, setQ] = useState('');
   const [loading, setLoading] = useState(true);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [tab, setTab] = useState('stores');
+
+  // Flyers tab
+  const [flyers, setFlyers] = useState([]);
+  const [flyerStore, setFlyerStore] = useState('');
+  const [weekStart, setWeekStart] = useState('');
+  const [weekEnd, setWeekEnd] = useState('');
+  const [flyerUrl, setFlyerUrl] = useState('');
+  const [pdfUrl, setPdfUrl] = useState('');
+  const [itemsText, setItemsText] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [flyerDelete, setFlyerDelete] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -22,12 +36,48 @@ const StoresFloatPanel = ({ onClose }) => {
     finally { setLoading(false); }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  const loadFlyers = useCallback(async () => {
+    try { const { data } = await api.get('/stores/admin/flyers'); setFlyers(data.flyers || []); }
+    catch { setFlyers([]); }
+  }, []);
+
+  useEffect(() => { load(); loadFlyers(); }, [load, loadFlyers]);
 
   const remove = async () => {
     try { await api.delete(`/stores/admin/${deleteTarget.id}`); load(); }
     catch (e) { alert(e.response?.data?.error || 'Delete failed'); }
     finally { setDeleteTarget(null); }
+  };
+
+  // Items textarea format: "Milk, 2.99" one per line (price optional)
+  const parseItems = (text) => text.split('\n')
+    .map((line) => line.trim()).filter(Boolean)
+    .map((line) => {
+      const m = line.match(/^(.*?)[,\-–—]\s*\$?\s*([\d.]+)\s*$/);
+      return m ? { name: m[1].trim(), price: m[2] } : { name: line };
+    });
+
+  const saveFlyer = async () => {
+    if (!flyerStore || !weekStart || !weekEnd) return;
+    setSaving(true);
+    try {
+      await api.post(`/stores/${flyerStore}/flyers`, {
+        week_start: weekStart, week_end: weekEnd,
+        flyer_url: flyerUrl || null, pdf_url: pdfUrl || null,
+        items: parseItems(itemsText),
+      });
+      setWeekStart(''); setWeekEnd(''); setFlyerUrl(''); setPdfUrl(''); setItemsText('');
+      loadFlyers();
+    } catch (e) { alert(e.response?.data?.error || 'Failed to save flyer'); }
+    finally { setSaving(false); }
+  };
+
+  const removeFlyer = async () => {
+    try {
+      await api.delete(`/stores/${flyerDelete.store_id}/flyers/${flyerDelete.id}`);
+      loadFlyers();
+    } catch (e) { alert(e.response?.data?.error || 'Delete failed'); }
+    finally { setFlyerDelete(null); }
   };
 
   const filtered = stores.filter((s) => {
@@ -40,6 +90,79 @@ const StoresFloatPanel = ({ onClose }) => {
 
   return (
     <AdminFloatShell icon={Store} accent="violet" title="Store Admin" width={660} onClose={onClose} panelId="stores">
+      <div className="flex items-center gap-1 px-3 pt-2 shrink-0">
+        {[['stores', Store, 'Stores'], ['flyers', Newspaper, 'Flyers']].map(([k, Icon, label]) => (
+          <button key={k} type="button" onClick={() => setTab(k)}
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium ${
+              tab === k ? 'bg-violet-500/15 text-violet-500' : 'text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-700'
+            }`}>
+            <Icon className="w-3.5 h-3.5" /> {label}
+          </button>
+        ))}
+      </div>
+      {tab === 'flyers' ? (
+        <div className="p-3 space-y-2">
+          {/* New flyer — week range + optional flyer/PDF link + item lines.
+              Item lines ("Milk, 2.99") become scraped_data, which both the
+              weekly-ads endpoint and the MDL harvester consume. */}
+          <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-3 space-y-2">
+            <div className="flex gap-2">
+              <select value={flyerStore} onChange={(e) => setFlyerStore(e.target.value)}
+                className="flex-1 min-w-0 px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100">
+                <option value="">Store…</option>
+                {stores.map((s) => <option key={s.id} value={s.id}>{s.name || s.store_name}{s.chain || s.store_chain ? ` (${s.chain || s.store_chain})` : ''}</option>)}
+              </select>
+              <input type="date" value={weekStart} onChange={(e) => setWeekStart(e.target.value)} title="Week start"
+                className="w-[130px] px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
+              <input type="date" value={weekEnd} onChange={(e) => setWeekEnd(e.target.value)} title="Week end"
+                className="w-[130px] px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
+            </div>
+            <div className="flex gap-2">
+              <input value={flyerUrl} onChange={(e) => setFlyerUrl(e.target.value)} placeholder="Flyer page URL (optional)"
+                className="flex-1 min-w-0 px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 placeholder-gray-400" />
+              <input value={pdfUrl} onChange={(e) => setPdfUrl(e.target.value)} placeholder="PDF URL (optional)"
+                className="flex-1 min-w-0 px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 placeholder-gray-400" />
+            </div>
+            <textarea value={itemsText} onChange={(e) => setItemsText(e.target.value)} rows={4}
+              placeholder={"Sale items, one per line:\nMilk, 2.99\nGround Beef, 4.49\nEggs"}
+              className="w-full px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 placeholder-gray-400 font-mono" />
+            <button type="button" onClick={saveFlyer} disabled={saving || !flyerStore || !weekStart || !weekEnd}
+              className="w-full flex items-center justify-center gap-1.5 py-2 rounded-lg bg-violet-500 hover:bg-violet-600 text-white text-xs font-semibold disabled:opacity-40 transition-colors">
+              <Plus className="w-3.5 h-3.5" /> {saving ? 'Saving…' : 'Add weekly ad'}
+            </button>
+          </div>
+
+          {flyers.length === 0 ? (
+            <p className="text-xs text-gray-400 text-center py-4">No flyers yet — add this week's ad above.</p>
+          ) : (
+            <ul className="space-y-1.5">
+              {flyers.map((f) => (
+                <li key={f.id} className="flex items-center gap-2.5 bg-white dark:bg-gray-800 rounded-lg shadow px-3 py-2">
+                  <div className="w-7 h-7 rounded-lg bg-violet-500/15 flex items-center justify-center shrink-0">
+                    <Newspaper className="w-3.5 h-3.5 text-violet-500" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <span className="text-xs font-semibold text-gray-800 dark:text-gray-100 block truncate">
+                      {f.store_name || `Store #${f.store_id}`}
+                      {f.chain && <span className="ml-1.5 text-[9px] px-1.5 py-0.5 rounded-full bg-violet-500/15 text-violet-500 font-medium">{f.chain}</span>}
+                    </span>
+                    <span className="text-[10px] text-gray-400">
+                      {f.week_start?.slice(0, 10)} → {f.week_end?.slice(0, 10)}
+                      {f.item_count > 0 && ` · ${f.item_count} items`}
+                      {f.flyer_url && ' · link'}
+                      {f.pdf_url && ' · pdf'}
+                    </span>
+                  </div>
+                  <button type="button" onClick={() => setFlyerDelete(f)}
+                    className="p-1.5 rounded text-gray-400 hover:bg-red-500/10 hover:text-red-500" title="Delete flyer">
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : (
       <div className="p-3 space-y-2">
         <div className="flex items-center gap-2">
           <div className="flex-1 flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-gray-100 dark:bg-gray-800">
@@ -93,6 +216,7 @@ const StoresFloatPanel = ({ onClose }) => {
           </ul>
         )}
       </div>
+      )}
 
       <ConfirmModal
         isOpen={!!deleteTarget}
@@ -103,6 +227,16 @@ const StoresFloatPanel = ({ onClose }) => {
         type="danger"
         onConfirm={remove}
         onCancel={() => setDeleteTarget(null)}
+      />
+      <ConfirmModal
+        isOpen={!!flyerDelete}
+        backdropClassName="z-[95] p-4"
+        title="Delete flyer?"
+        message={`Remove the ${flyerDelete?.week_start?.slice(0, 10)} weekly ad for "${flyerDelete?.store_name}"?`}
+        confirmText="Delete"
+        type="danger"
+        onConfirm={removeFlyer}
+        onCancel={() => setFlyerDelete(null)}
       />
     </AdminFloatShell>
   );

@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { MapPin, ArrowRight, Check, SkipForward, EyeOff, Edit2, Undo, X, Plus, Minus, Eye, FileText, AlertCircle, Store, HelpCircle, DollarSign, ArrowLeft, Repeat, Tag, ChevronDown, Trash2, Sparkles } from 'lucide-react';
+import { MapPin, ArrowRight, Check, SkipForward, EyeOff, Edit2, Undo, X, Plus, Minus, Eye, FileText, AlertCircle, Store, HelpCircle, DollarSign, ArrowLeft, Repeat, Tag, ChevronDown, Trash2, Sparkles, Scale } from 'lucide-react';
 import CustomContextMenu from './CustomContextMenu';
 import CustomSwipeActions from './CustomSwipeActions';
 import WidgetChip from './WidgetChip';
@@ -15,6 +15,7 @@ import ItemIcon from './ItemIcon';
 import QuickCategoryPicker from './QuickCategoryPicker';
 import QuickIconPicker from './QuickIconPicker';
 import QuickAislePicker from './QuickAislePicker';
+import QuickUnitPicker from './QuickUnitPicker';
 import useWidgetSettings from '../widgets/useWidgetSettings';
 import WidgetSettingsButton from './widgets/WidgetSettingsButton';
 
@@ -73,9 +74,9 @@ const NextItemSuggestion = (props) => {
   );
 };
 
-const NextItemSuggestionContent = ({ 
-  nextItem, 
-  sameAisleItems = [], 
+const NextItemSuggestionContent = ({
+  nextItem: incomingItem,
+  sameAisleItems = [],
   onCheck, 
   onCycle,
   onSkip,
@@ -87,6 +88,7 @@ const NextItemSuggestionContent = ({
   onBack, 
   onDeferItem, 
   onQuantityChange,
+  onUnitChange,
   onToggleSplurge,
   peekNextItem,
   storeName, 
@@ -138,6 +140,12 @@ const NextItemSuggestionContent = ({
   const [ctxMenu, setCtxMenu] = useState(null);    // right-click menu {x,y}
   const [iconPick, setIconPick] = useState(null);  // {cx, top, bottom} anchor for QuickIconPicker
   const [aislePick, setAislePick] = useState(null); // {cx, top, bottom} anchor for QuickAislePicker
+  const [unitPick, setUnitPick] = useState(null); // anchor for QuickUnitPicker
+  const [heldItem, setHeldItem] = useState(null); // found item held until Cycle releases it
+  // Mark-found is sticky: checking an item freezes the card on it (Found!
+  // state stays toggled) until the user cycles — then it releases to the
+  // real next item rather than skipping past it.
+  const nextItem = heldItem || incomingItem;
   const [isChecked, setIsChecked] = useState(nextItem?.is_checked || false);
   const [quickPrice, setQuickPrice] = useState(nextItem?.price ? nextItem.price.toString() : '');
   const [showPriceInput, setShowPriceInput] = useState(false);
@@ -192,6 +200,14 @@ const NextItemSuggestionContent = ({
     window.addEventListener('resize', detectDevice);
     return () => window.removeEventListener('resize', detectDevice);
   }, []);
+
+  // Safety: release the held item if the real suggestion moved to a
+  // different list (e.g. user switched lists while an item was held).
+  React.useEffect(() => {
+    if (heldItem && incomingItem && heldItem.shopping_list_id !== incomingItem.shopping_list_id) {
+      setHeldItem(null);
+    }
+  }, [heldItem, incomingItem]);
 
   // Update local state when nextItem changes
   React.useEffect(() => {
@@ -455,10 +471,12 @@ const NextItemSuggestionContent = ({
     );
   }
 
-  // Aisle total — unchecked "grab these too" items + the main item
+  // Aisle total — still-to-grab spend in this aisle (checked items are
+  // already in the "In cart" total, so they're excluded here) + the main
+  // item when it's still unchecked.
   const aisleTotal = sameAisleItems.reduce(
-    (sum, i) => sum + (parseFloat(i?.price) || 0) * (parseFloat(i?.quantity) || 1), 0
-  ) + (parseFloat(nextItem.price) || 0) * (parseFloat(nextItem.quantity) || 1);
+    (sum, i) => sum + (i?.is_checked ? 0 : (parseFloat(i?.price) || 0) * (parseFloat(i?.quantity) || 1)), 0
+  ) + (nextItem.is_checked ? 0 : (parseFloat(nextItem.price) || 0) * (parseFloat(nextItem.quantity) || 1));
 
   // Shared "more actions" list - radial menu on desktop/tablet, sheet on mobile
   const moreActions = [
@@ -504,6 +522,7 @@ const NextItemSuggestionContent = ({
     }
 
     if (onCheck) onCheck();
+    setHeldItem(nextItem); // stay on this item until the user cycles
   };
 
   return (
@@ -764,7 +783,10 @@ const NextItemSuggestionContent = ({
           onDragEnd={(e, info) => {
             setSwipeX(0);
             if (info.offset.x > 90) handleMarkFound();
-            else if (info.offset.x < -90) onCycle?.();
+            else if (info.offset.x < -90) {
+              if (heldItem) setHeldItem(null); // release the found item, don't skip ahead
+              else onCycle?.();
+            }
           }}
           className="relative flex items-start gap-3 sm:gap-4 mb-3 touch-pan-y rounded-xl"
           onContextMenu={(e) => {
@@ -817,7 +839,7 @@ const NextItemSuggestionContent = ({
                     type="button"
                     whileTap={{ scale: 0.82 }}
                     onClick={() => onQuantityChange?.(nextItem, -1)}
-                    className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800/60 hover:bg-red-200 dark:hover:bg-red-900/50 transition-colors"
+                    className="w-11 h-11 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800/60 hover:bg-red-200 dark:hover:bg-red-900/50 transition-colors"
                     title="One less"
                   >
                     <Minus className="w-5 h-5" strokeWidth={2.75} />
@@ -834,7 +856,7 @@ const NextItemSuggestionContent = ({
                     type="button"
                     whileTap={{ scale: 0.82 }}
                     onClick={() => onQuantityChange?.(nextItem, 1)}
-                    className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center bg-green-100 dark:bg-green-900/30 text-green-600 dark:text-green-400 border border-green-200 dark:border-green-800/60 hover:bg-green-200 dark:hover:bg-green-900/50 transition-colors"
+                    className="w-11 h-11 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center bg-green-100 dark:bg-green-900/30 text-green-600 dark:text-green-400 border border-green-200 dark:border-green-800/60 hover:bg-green-200 dark:hover:bg-green-900/50 transition-colors"
                     title="One more"
                   >
                     <Plus className="w-5 h-5" strokeWidth={2.75} />
@@ -940,6 +962,19 @@ const NextItemSuggestionContent = ({
                   label={`Most likely aisle${aisleConfidence ? ` · ${Math.round(aisleConfidence * 100)}%` : ''}`}
                   value={`Aisle ${predictedAisle}`}
                   tint="amber"
+                />
+              )}
+              {/* Unit chip — same QuickUnitPicker the list rows use */}
+              {onUnitChange && (
+                <InfoChip
+                  icon={Scale}
+                  label="Unit"
+                  value={nextItem.unit || 'item'}
+                  tint="orange"
+                  onClick={(e) => {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    setUnitPick({ cx: r.left + r.width / 2, top: r.top, bottom: r.bottom });
+                  }}
                 />
               )}
             </div>
@@ -1253,12 +1288,15 @@ const NextItemSuggestionContent = ({
               <motion.button
                 whileTap={{ scale: 0.94, y: 2 }}
                 whileHover={{ scale: 1.04, y: -1 }}
-                onClick={() => (onCycle ? onCycle(nextItem) : onSkip(nextItem))}
+                onClick={() => {
+                  if (heldItem) { setHeldItem(null); return; } // release to the real next item
+                  (onCycle ? onCycle : onSkip)?.(nextItem);
+                }}
                 className="flex items-center justify-center gap-2 px-5 py-2.5 bg-gradient-to-br from-orange-500 to-amber-600 hover:from-orange-400 hover:to-amber-500 text-white rounded-2xl border-2 border-b-4 border-orange-300/60 border-b-orange-800 font-semibold shadow-lg hover:shadow-xl transition-shadow min-h-[48px]"
-                title="Cycle to the next item — loops back around"
+                title={heldItem ? 'Move on to the next item' : 'Cycle to the next item — loops back around'}
               >
                 <Repeat className="w-5 h-5" />
-                <span className="text-sm sm:text-base">Cycle</span>
+                <span className="text-sm sm:text-base">{heldItem ? 'Next' : 'Cycle'}</span>
               </motion.button>
             )}
 
@@ -1572,6 +1610,20 @@ const NextItemSuggestionContent = ({
             onSelect={(num, name) => reportAisle(num, name)}
             onClear={() => reportAisle(null, null)}
             onClose={() => setAislePick(null)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Anchored quick-unit picker — same control the list rows expose */}
+      <AnimatePresence>
+        {unitPick && onUnitChange && (
+          <QuickUnitPicker
+            itemName={nextItem.item_name}
+            currentUnit={nextItem.unit}
+            anchor={unitPick}
+            onSelect={(u) => { onUnitChange(nextItem, u); setUnitPick(null); }}
+            onClear={() => { onUnitChange(nextItem, null); setUnitPick(null); }}
+            onClose={() => setUnitPick(null)}
           />
         )}
       </AnimatePresence>

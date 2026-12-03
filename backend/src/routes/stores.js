@@ -41,6 +41,102 @@ router.delete('/admin/:storeId', isAdmin, async (req, res) => {
   }
 });
 
+// Admin: every weekly-ad flyer across all stores, newest week first.
+// Registered before /:storeId/flyers so "admin" isn't parsed as a store id.
+router.get('/admin/flyers', isAdmin, async (req, res) => {
+  try {
+    const result = await db.query(
+      `SELECT f.*, sl.name AS store_name, sl.chain, sl.city, sl.state,
+              CASE WHEN f.scraped_data IS NULL THEN 0
+                   WHEN jsonb_typeof(f.scraped_data) = 'array' THEN jsonb_array_length(f.scraped_data)
+                   WHEN f.scraped_data ? 'items' THEN jsonb_array_length(f.scraped_data->'items')
+                   ELSE 0 END AS item_count
+       FROM store_flyers f JOIN store_locations sl ON sl.id = f.store_id
+       ORDER BY f.week_start DESC NULLS LAST, f.created_at DESC`
+    );
+    res.json({ flyers: result.rows });
+  } catch (error) {
+    console.error('Error fetching flyers (admin):', error);
+    res.status(500).json({ error: 'Failed to fetch flyers' });
+  }
+});
+
+// Flyers for one store — any authed user can read (weekly ads are shared).
+router.get('/:storeId/flyers', async (req, res) => {
+  try {
+    const result = await db.query(
+      'SELECT * FROM store_flyers WHERE store_id = $1 ORDER BY week_start DESC NULLS LAST, created_at DESC',
+      [req.params.storeId]
+    );
+    res.json({ flyers: result.rows });
+  } catch (error) {
+    console.error('Error fetching store flyers:', error);
+    res.status(500).json({ error: 'Failed to fetch flyers' });
+  }
+});
+
+// Create a weekly-ad flyer — store owner or admin. items[] becomes
+// scraped_data (the JSONB the MDL harvester + weekly-ads endpoint read).
+router.post('/:storeId/flyers', async (req, res) => {
+  try {
+    const { storeId } = req.params;
+    const { week_start, week_end, flyer_url, pdf_url, items } = req.body;
+    if (!week_start || !week_end) {
+      return res.status(400).json({ error: 'week_start and week_end are required' });
+    }
+    const store = await db.query(
+      'SELECT user_id, created_by FROM store_locations WHERE id = $1', [storeId]
+    );
+    if (!store.rows[0]) return res.status(404).json({ error: 'Store not found' });
+    const owner = store.rows[0].user_id || store.rows[0].created_by;
+    if (owner !== req.user.id && !req.user.isAdmin) {
+      return res.status(403).json({ error: 'Only the store owner or an admin can add flyers' });
+    }
+
+    const cleanItems = (Array.isArray(items) ? items : [])
+      .map((it) => ({
+        name: String(it?.name || it?.item_name || '').trim().slice(0, 200),
+        price: it?.price != null && it.price !== '' ? parseFloat(it.price) : null,
+        category: it?.category ? String(it.category).slice(0, 80) : null,
+      }))
+      .filter((it) => it.name)
+      .slice(0, 500);
+
+    const result = await db.query(
+      `INSERT INTO store_flyers (store_id, week_start, week_end, flyer_url, pdf_url, scraped_data)
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+      [storeId, week_start, week_end, flyer_url || null, pdf_url || null,
+       cleanItems.length ? JSON.stringify(cleanItems) : null]
+    );
+    res.status(201).json(result.rows[0]);
+  } catch (error) {
+    console.error('Error creating flyer:', error);
+    res.status(500).json({ error: 'Failed to create flyer' });
+  }
+});
+
+// Delete a flyer — store owner or admin.
+router.delete('/:storeId/flyers/:flyerId', async (req, res) => {
+  try {
+    const { storeId, flyerId } = req.params;
+    const store = await db.query(
+      'SELECT user_id, created_by FROM store_locations WHERE id = $1', [storeId]
+    );
+    const owner = store.rows[0] && (store.rows[0].user_id || store.rows[0].created_by);
+    if (owner !== req.user.id && !req.user.isAdmin) {
+      return res.status(403).json({ error: 'Only the store owner or an admin can remove flyers' });
+    }
+    const result = await db.query(
+      'DELETE FROM store_flyers WHERE id = $1 AND store_id = $2 RETURNING id', [flyerId, storeId]
+    );
+    if (!result.rows[0]) return res.status(404).json({ error: 'Flyer not found' });
+    res.json({ message: 'Flyer removed' });
+  } catch (error) {
+    console.error('Error deleting flyer:', error);
+    res.status(500).json({ error: 'Failed to delete flyer' });
+  }
+});
+
 router.get('/user', async (req, res) => {
   try {
     const result = await db.query(

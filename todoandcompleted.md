@@ -986,3 +986,24 @@ release note. No Devin/Windsurf attribution in commits, ever.
 - BetaPinLayer: new beta:openMdl event + listener; rail tool config moved below its state deps (was TDZ — would crash every admin render).
 - VERIFY before deleting old pages: system→System panel all 7 tabs, users→Users panel incl. impersonate round-trip, security→System>Security, storage→System>Storage, sounds→Sounds panel bindings CRUD, training→Training panel, products→MdlFloatPanel icons view, beta dashboard→BetaDash panel, logs→System>Logs, changelog→System>Changelog, review→Review panel.
 - Still open: weekly ad scraper system, widget drawer/picker + learned layout presets, AVE buttons-as-widgets, mobile rail drawer verify on device.
+
+## Beta UX batch (71f3a21)
+- Cycle button replaces hide-Skip on Looking-for-Next (rotates unchecked items, real Skip in More menu); Grab-These got qty steppers + detail chips
+- Chatroom image sharing (attach/drag-drop/paste, migration 138); admin chat-unread badge via /beta/messages/room/unread watermark poll
+- SpotlightTour requireClick mode (hole forwards real clicks, autoplay skips); onboarding step 2 makes testers click the Beta Viewer; BTCS + terms copy rewritten
+- Shared AbTrainer extracted; TrainFloatPanel + gradient Train stack button for testers
+- UsersFloatPanel Uploads audit tab (/images/admin/all); pin badge reads "N left"; Total Feedback card counts feedback + pins
+- Private pins verified admin-only end-to-end (backend filter + all UI behind isAdmin)
+
+## LFN redesign + splurge + rail condense + impersonation + pref cache (ec51c7a)
+- LFN: horizontal scroll-strip action tray (stay-open), totals pills (In cart / Aisle / List), progress ring, swipe-right=found / swipe-left=cycle, photo framing, mobile layout fixes
+- Splurge flag end-to-end (migration 139): is_splurge column + PATCH pass-through; rose tints on list rows + LFN card + grab-these; toggle in context menu, swipe actions, and tray
+- Grab-these full parity: context menu + CustomSwipeActions wrappers; Dashboard passes real items to onEdit/onCopyMove
+- Quick Price = widget: enable/size/auto-hide settings in looking-for-next schema, inline gear+eye chrome (no corner overlap on mobile), ghost-pill hide state, chevron peek for auto-hide
+- Admin rail: viewport-bounded scroll (calc vs fixed vh — can't clip offscreen), condensed group-accordion while admin viewer is open (spring swap)
+- Impersonation true user-view: user object swapped on impersonate + restored on exit (was: token-only swap left admin UI visible); backend returns is_beta_tester
+- Page-switch perf: getPreference 60s TTL cache + in-flight dedupe (widget hooks shared keys fired 10+ dup GETs per navigation); savePreference writes through
+
+## Still open / backlog
+- StoreManager unreachable for regular users (sidebar Manage Stores removed with admin consolidation — needs a new home: settings or store picker)
+- Weekly ad scraper; widget-system expansion; MDL products tab

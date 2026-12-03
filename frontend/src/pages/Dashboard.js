@@ -2367,6 +2367,7 @@ const Dashboard = () => {
                     onBack={skippedItemsHistory.length > 0 ? goBack : null}
                     onUndo={deletedItemsHistory.length > 0 ? undoRemove : null}
                     onQuantityChange={handleQuantityChange}
+                    onUnitChange={handleUnitChange}
                     onToggleSplurge={handleToggleSplurge}
                     onDeferItem={handleDeferItem}
                     peekNextItem={getPeekNextItem()}
