@@ -85,6 +85,7 @@ const ItemListContent = (props) => {
     onPriceUpdate,
     onAisleChange,
     onUnitChange,
+    onToggleSplurge,
     onToggleCategories,
     ghostItems = [],
     onGhostAdd,
@@ -351,6 +352,7 @@ const ItemListContent = (props) => {
               onPriceUpdate={onPriceUpdate}
               onAisleChange={onAisleChange}
               onUnitChange={onUnitChange}
+              onToggleSplurge={onToggleSplurge}
               priceCompare={priceCompare}
               showButtonLabels={showButtonLabels}
               showCheckboxes={showCheckboxes}
@@ -411,6 +413,7 @@ const ItemListContent = (props) => {
                   onPriceUpdate={onPriceUpdate}
                   onAisleChange={onAisleChange}
                   onUnitChange={onUnitChange}
+                  onToggleSplurge={onToggleSplurge}
                   priceCompare={priceCompare}
                   showButtonLabels={showButtonLabels}
                   showCheckboxes={showCheckboxes}
@@ -592,7 +595,7 @@ const StorePriceBadge = ({ itemName, currentPrice, priceCompare }) => {
   );
 };
 
-const ItemCard = ({ item, onToggleCheck, onDelete, onCopyMove, triggerAnimation, isNextItem, setEditingItem, setShowEditModal, storeName, setNoteItem, setNoteText, onLookForThis, onEdit, onQuantityChange, priceCompare, showButtonLabels, favorites, onOpenFavorites, onOpenEdit, onQuickIcon, onPriceUpdate, onAisleChange, onUnitChange }) => {
+const ItemCard = ({ item, onToggleCheck, onDelete, onCopyMove, triggerAnimation, isNextItem, setEditingItem, setShowEditModal, storeName, setNoteItem, setNoteText, onLookForThis, onEdit, onQuantityChange, priceCompare, showButtonLabels, favorites, onOpenFavorites, onOpenEdit, onQuickIcon, onPriceUpdate, onAisleChange, onUnitChange, onToggleSplurge }) => {
   const [catAnchor, setCatAnchor] = useState(null); // anchor for animated category popup
   const [unitAnchor, setUnitAnchor] = useState(null); // anchor for the quick unit popup
 
@@ -790,6 +793,9 @@ const ItemCard = ({ item, onToggleCheck, onDelete, onCopyMove, triggerAnimation,
   // Right-click / long-press context menu actions
   const contextMenuItems = [
     { icon: Check, label: item.is_checked ? 'Uncheck item' : 'Check off', onClick: handleCheck },
+    ...(onToggleSplurge
+      ? [{ icon: Sparkles, label: item.is_splurge ? 'Remove splurge mark' : 'Mark as splurge', color: 'text-rose-500', onClick: () => onToggleSplurge(item) }]
+      : []),
     { icon: Edit2, label: 'Edit', onClick: () => onOpenEdit(item) },
     { icon: FileText, label: 'Add note', onClick: () => { setNoteItem(item); setNoteText(item.notes || ''); } },
     ...(onLookForThis && !item.is_checked
@@ -853,7 +859,9 @@ const ItemCard = ({ item, onToggleCheck, onDelete, onCopyMove, triggerAnimation,
               onClick: () => onOpenEdit(item) },
             { icon: FileText, color: 'bg-teal-500', bgColor: 'rgba(20, 184, 166, 1)',
               onClick: () => { setNoteItem(item); setNoteText(item.notes || ''); } },
-          ]}
+            onToggleSplurge && { icon: Sparkles, color: 'bg-rose-500', bgColor: 'rgba(244, 63, 94, 1)',
+              onClick: () => onToggleSplurge(item) },
+          ].filter(Boolean)}
           rightActions={[
             onCopyMove && { icon: Copy, color: 'bg-green-500', bgColor: 'rgba(34, 197, 94, 1)',
               onClick: () => onCopyMove(item) },
@@ -868,6 +876,8 @@ const ItemCard = ({ item, onToggleCheck, onDelete, onCopyMove, triggerAnimation,
                 className={`relative flex items-center justify-between p-3 rounded-lg border transition-all ${
                   item.is_checked
                     ? 'bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700'
+                    : item.is_splurge
+                    ? 'bg-rose-50 dark:bg-rose-900/20 border-2 border-rose-300 dark:border-rose-500/60 shadow-md shadow-rose-100 dark:shadow-rose-900/40'
                     : isNextItem
                     ? 'bg-green-50 dark:bg-green-900/20 border-2 border-green-400 dark:border-green-500 shadow-lg shadow-green-200 dark:shadow-green-900/50'
                     : 'bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600 hover:border-primary-300 dark:hover:border-primary-500'

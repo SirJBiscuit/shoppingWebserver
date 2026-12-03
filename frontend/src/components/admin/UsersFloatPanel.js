@@ -270,8 +270,13 @@ const UsersFloatPanel = ({ onClose }) => {
     try {
       const { data } = await api.post(`/users/admin/${target.id}/impersonate`);
       localStorage.setItem('impersonator_token', localStorage.getItem('token'));
+      localStorage.setItem('impersonator_user', localStorage.getItem('user') || '');
       localStorage.setItem('impersonated_as', target.username);
       localStorage.setItem('token', data.token);
+      // Swap the stored user too — isAdmin and every admin surface (rail,
+      // widgets, AVE) key off this object, so impersonating must look
+      // exactly like the target logging in themselves.
+      if (data.user) localStorage.setItem('user', JSON.stringify(data.user));
       window.location.href = '/';
     } catch (e) {
       alert(e.response?.data?.error || 'Impersonation failed');

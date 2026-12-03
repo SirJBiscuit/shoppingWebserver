@@ -290,7 +290,7 @@ router.post('/lists/:id/items',
 
 const updateShoppingListItem = async (req, res) => {
   const { listId, itemId } = req.params;
-  const { quantity, price, isChecked, item_name, item_icon, notes, category, unit, package_count, count_per_package, aisle_number, aisle_name } = req.body;
+  const { quantity, price, isChecked, item_name, item_icon, notes, category, unit, package_count, count_per_package, aisle_number, aisle_name, is_splurge } = req.body;
 
   console.log('PATCH /lists/:listId/items/:itemId - Request body:', req.body);
   console.log('Icon received:', item_icon);
@@ -347,6 +347,10 @@ const updateShoppingListItem = async (req, res) => {
     if (isChecked !== undefined) {
       updates.push(`is_checked = $${paramCount++}`);
       values.push(isChecked);
+    }
+    if (is_splurge !== undefined) {
+      updates.push(`is_splurge = $${paramCount++}`);
+      values.push(!!is_splurge);
     }
 
     if (updates.length === 0) {

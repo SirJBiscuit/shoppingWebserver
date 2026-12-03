@@ -1116,6 +1116,29 @@ const Dashboard = () => {
     }
   };
 
+  // Splurge flag — marks a row as an intentional treat. Optimistic toggle
+  // so the rose accent flips instantly; same group semantics (apply to all
+  // duplicate rows) as aisle/unit changes.
+  const handleToggleSplurge = async (item) => {
+    const ids = item.ids || [item.id];
+    const next = !item.is_splurge;
+    setItems(prev => prev.map(i =>
+      ids.includes(i.id) ? { ...i, is_splurge: next } : i
+    ));
+    try {
+      await Promise.all(ids.map(id =>
+        shoppingAPI.updateItem(activeList.id, id, { is_splurge: next })
+      ));
+      success(next ? `Marked "${item.item_name}" as a splurge` : `Removed splurge from "${item.item_name}"`);
+    } catch (err) {
+      console.error('Error toggling splurge:', err);
+      setItems(prev => prev.map(i =>
+        ids.includes(i.id) ? { ...i, is_splurge: !next } : i
+      ));
+      error('Failed to update splurge flag');
+    }
+  };
+
   // Quick quantity change - Optimistic update for instant feedback
   const handleQuantityChange = async (item, delta) => {
     let updatedQuantity;
@@ -1780,6 +1803,7 @@ const Dashboard = () => {
   };
   
   const totalCost = items.reduce((sum, item) => sum + ((item?.price || 0) * (item?.quantity || 0)), 0);
+  const checkedTotal = items.reduce((sum, item) => sum + (item?.is_checked ? (item?.price || 0) * (item?.quantity || 0) : 0), 0);
   const checkedCount = items.filter(item => item?.is_checked).length;
 
   if (loading) {
@@ -2334,15 +2358,16 @@ const Dashboard = () => {
                     nextItem={nextItem} 
                     sameAisleItems={sameAisleItems}
                     onCheck={(item) => handleCheckItem(item || nextItem)}
-                    onCopyMove={() => handleCopyMove(nextItem)}
+                    onCopyMove={(item) => handleCopyMove(item || nextItem)}
                     onCycle={cycleNextItem}
                     onSkip={skipNextItem}
                     onHide={() => setHideNextItem(true)}
                     onJumpToItem={() => scrollToItem(nextItem.id)}
-                    onEdit={() => setEditingNextItem(nextItem)}
+                    onEdit={(item) => setEditingNextItem(item || nextItem)}
                     onBack={skippedItemsHistory.length > 0 ? goBack : null}
                     onUndo={deletedItemsHistory.length > 0 ? undoRemove : null}
                     onQuantityChange={handleQuantityChange}
+                    onToggleSplurge={handleToggleSplurge}
                     onDeferItem={handleDeferItem}
                     peekNextItem={getPeekNextItem()}
                     storeName={activeList?.store_name}
@@ -2363,6 +2388,10 @@ const Dashboard = () => {
                     triggerCheckmarkAnimation={triggerCheckmarkAnimation}
                     triggerFlyingAnimation={triggerFlyingAnimation}
                     onPriceUpdate={handlePriceUpdate}
+                    tripTotal={checkedTotal}
+                    listTotal={totalCost}
+                    progressChecked={checkedCount}
+                    progressTotal={items.length}
                     categories={categories}
                     onCategoryChange={async (item, cat) => {
                       try {
@@ -2460,6 +2489,7 @@ const Dashboard = () => {
                 onPriceUpdate={handlePriceUpdate}
                 onAisleChange={handleAisleChange}
                 onUnitChange={handleUnitChange}
+                onToggleSplurge={handleToggleSplurge}
                 onEdit={async (updatedItem) => {
                   try {
                     console.log('Updating item:', updatedItem);
@@ -3636,6 +3666,7 @@ const Dashboard = () => {
             onPriceUpdate={handlePriceUpdate}
             onAisleChange={handleAisleChange}
             onUnitChange={handleUnitChange}
+            onToggleSplurge={handleToggleSplurge}
             onEdit={async (updatedItem) => {
               try {
                 const updateData = {

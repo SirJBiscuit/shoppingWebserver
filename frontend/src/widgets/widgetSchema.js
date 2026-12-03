@@ -22,7 +22,20 @@ export const WIDGETS = [
   { id: 'admin-live-stats', label: 'Live Stats', zone: 'main', adminOnly: true },
   { id: 'add-items', label: 'Add Items', zone: 'main' },
   { id: 'list-recipes', label: 'List Recipes', zone: 'main' },
-  { id: 'looking-for-next', label: 'Looking for Next', zone: 'main' },
+  {
+    id: 'looking-for-next',
+    label: 'Looking for Next',
+    zone: 'main',
+    settings: [
+      { key: 'priceWidgetEnabled', label: 'Quick Price entry widget', type: 'toggle', default: true },
+      { key: 'priceWidgetSize', label: 'Price widget size', type: 'select', default: 'default', options: [
+        { value: 'compact', label: 'Compact' },
+        { value: 'default', label: 'Default' },
+        { value: 'large', label: 'Large' },
+      ] },
+      { key: 'priceControlsAutoHide', label: 'Auto-hide price controls (show on tap)', type: 'toggle', default: false },
+    ],
+  },
   { id: 'smart-suggestions', label: 'Smart Suggestions', zone: 'main' },
   { id: 'item-search', label: 'Item Search', zone: 'main' },
   { id: 'item-list', label: 'Shopping List', zone: 'main' },

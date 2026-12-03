@@ -227,7 +227,7 @@ router.post('/admin/:userId/impersonate', auth, isAdmin, async (req, res) => {
   try {
     const { userId } = req.params;
     const result = await db.query(
-      'SELECT id, username, email, is_admin, is_guest, subscription_tier FROM users WHERE id = $1',
+      'SELECT id, username, email, is_admin, is_guest, is_beta_tester, subscription_tier FROM users WHERE id = $1',
       [userId]
     );
     const target = result.rows[0];
@@ -256,6 +256,7 @@ router.post('/admin/:userId/impersonate', auth, isAdmin, async (req, res) => {
         username: target.username,
         email: target.email,
         isGuest: target.is_guest,
+        isBetaTester: target.is_beta_tester || false,
         subscriptionTier: target.subscription_tier,
         impersonatedBy: req.user.username,
       }

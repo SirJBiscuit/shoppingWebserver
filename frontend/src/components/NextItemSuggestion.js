@@ -1,12 +1,13 @@
 import React, { useState, useRef } from 'react';
-import { MapPin, ArrowRight, Check, SkipForward, EyeOff, Edit2, Undo, X, Plus, Minus, Eye, FileText, AlertCircle, Store, HelpCircle, DollarSign, ArrowLeft, MoreHorizontal, Repeat } from 'lucide-react';
+import { MapPin, ArrowRight, Check, SkipForward, EyeOff, Edit2, Undo, X, Plus, Minus, Eye, FileText, AlertCircle, Store, HelpCircle, DollarSign, ArrowLeft, Repeat, Tag, ChevronDown, Trash2, Sparkles } from 'lucide-react';
+import CustomContextMenu from './CustomContextMenu';
+import CustomSwipeActions from './CustomSwipeActions';
 import WidgetChip from './WidgetChip';
 import { motion, AnimatePresence } from 'framer-motion';
 import { formatQuantityPlain } from '../utils/formatQuantity';
 import { playSound } from '../utils/soundEffects';
 import FormattedNote from './FormattedNote';
 import CustomNumberPad from './CustomNumberPad';
-import CustomRadialMenu from './CustomRadialMenu';
 import { useEditor } from '../contexts/EditorContext';
 import { EditableContainer } from './editor/EditorOverlay';
 import { Portal, Popup } from '../utils/autoPlacement';
@@ -14,6 +15,47 @@ import ItemIcon from './ItemIcon';
 import QuickCategoryPicker from './QuickCategoryPicker';
 import QuickIconPicker from './QuickIconPicker';
 import QuickAislePicker from './QuickAislePicker';
+import useWidgetSettings from '../widgets/useWidgetSettings';
+import WidgetSettingsButton from './widgets/WidgetSettingsButton';
+
+// Info chips — the store/category/price context row rendered as one
+// visual family: colored icon tile + tiny label + bold value, with the
+// app's 3D press edge. Chips with onClick get a chevron affordance.
+const CHIP_TINTS = {
+  blue:   'bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800 border-b-blue-300 dark:border-b-blue-700',
+  orange: 'bg-orange-50 dark:bg-orange-900/20 border-orange-200 dark:border-orange-800 border-b-orange-300 dark:border-b-orange-700',
+  green:  'bg-green-50 dark:bg-green-900/20 border-green-200 dark:border-green-800 border-b-green-300 dark:border-b-green-700',
+  amber:  'bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800 border-b-amber-300 dark:border-b-amber-700',
+};
+const CHIP_ICON_TINTS = {
+  blue: 'bg-blue-500', orange: 'bg-orange-500', green: 'bg-green-500', amber: 'bg-amber-500',
+};
+const CHIP_TEXT = {
+  blue: 'text-blue-700 dark:text-blue-300', orange: 'text-orange-700 dark:text-orange-300',
+  green: 'text-green-700 dark:text-green-300', amber: 'text-amber-700 dark:text-amber-300',
+};
+
+const InfoChip = ({ icon: Icon, label, value, tint, onClick, title }) => {
+  const El = onClick ? motion.button : motion.div;
+  return (
+    <El
+      type={onClick ? 'button' : undefined}
+      onClick={onClick}
+      title={title}
+      whileTap={onClick ? { scale: 0.94, y: 2 } : undefined}
+      className={`flex items-center gap-2.5 rounded-2xl border-2 border-b-4 ${onClick ? 'active:border-b-2 cursor-pointer' : ''} ${CHIP_TINTS[tint]} px-3 py-1.5 shadow-sm`}
+    >
+      <span className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 text-white ${CHIP_ICON_TINTS[tint]}`}>
+        <Icon className="w-4 h-4" />
+      </span>
+      <span className="flex flex-col items-start leading-tight min-w-0">
+        <span className={`text-[9px] font-bold uppercase tracking-wider ${CHIP_TEXT[tint]} opacity-80`}>{label}</span>
+        <span className="text-sm font-bold text-gray-900 dark:text-white truncate max-w-[150px]">{value}</span>
+      </span>
+      {onClick && <ChevronDown className={`w-3.5 h-3.5 ${CHIP_TEXT[tint]} opacity-70 shrink-0`} />}
+    </El>
+  );
+};
 
 const NextItemSuggestion = (props) => {
   const { isEditorActive, selectWidget, selectedWidget, widgetProperties } = useEditor();
@@ -44,8 +86,9 @@ const NextItemSuggestionContent = ({
   onUndo, 
   onBack, 
   onDeferItem, 
-  onQuantityChange, 
-  peekNextItem, 
+  onQuantityChange,
+  onToggleSplurge,
+  peekNextItem,
   storeName, 
   onAddNote, 
   onRemoveNote, 
@@ -56,6 +99,10 @@ const NextItemSuggestionContent = ({
   triggerFlyingAnimation,
   onCategoryChange,
   onIconChange,
+  tripTotal = 0,
+  listTotal = 0,
+  progressChecked = 0,
+  progressTotal = 0,
   // AVE Properties
   showAisle = true,
   showCategory = true,
@@ -98,6 +145,20 @@ const NextItemSuggestionContent = ({
   const [predictedAisle, setPredictedAisle] = useState(null);
   const [aisleConfidence, setAisleConfidence] = useState(null);
   const [showMoreActions, setShowMoreActions] = useState(false);
+  const [swipeX, setSwipeX] = useState(0); // live drag offset for swipe feedback
+  const [priceControlsOpen, setPriceControlsOpen] = useState(false); // peek when autoHide on
+
+  // Quick Price widget — standard widget settings (enable/size/auto-hide)
+  const { values: wSettings, setSetting: setWSetting } = useWidgetSettings('looking-for-next');
+  const priceEnabled = wSettings.priceWidgetEnabled !== false;
+  const priceSize = wSettings.priceWidgetSize || 'default';
+  const priceAutoHide = !!wSettings.priceControlsAutoHide;
+  // Resizable density map — compact trims paddings/fonts, large enlarges
+  const PZ = {
+    compact: { box: 'p-2', price: 'text-2xl', chip: 'py-1 text-[10px]', head: 'text-xs' },
+    default: { box: 'p-3', price: 'text-3xl', chip: 'py-1.5 text-xs', head: 'text-sm' },
+    large:   { box: 'p-4', price: 'text-4xl', chip: 'py-2 text-sm', head: 'text-base' },
+  }[priceSize] || { box: 'p-3', price: 'text-3xl', chip: 'py-1.5 text-xs', head: 'text-sm' };
   const [deviceType, setDeviceType] = useState('tablet'); // Default to tablet for safety
   const checkboxRef = useRef(null);
   const priceTrackingTimerRef = useRef(null);
@@ -394,12 +455,18 @@ const NextItemSuggestionContent = ({
     );
   }
 
+  // Aisle total — unchecked "grab these too" items + the main item
+  const aisleTotal = sameAisleItems.reduce(
+    (sum, i) => sum + (parseFloat(i?.price) || 0) * (parseFloat(i?.quantity) || 1), 0
+  ) + (parseFloat(nextItem.price) || 0) * (parseFloat(nextItem.quantity) || 1);
+
   // Shared "more actions" list - radial menu on desktop/tablet, sheet on mobile
   const moreActions = [
     onSkip && { icon: SkipForward, label: 'Skip', onClick: () => onSkip(nextItem), color: 'bg-gradient-to-br from-orange-600 to-orange-700 hover:from-orange-700 hover:to-orange-800', show: true },
     onEdit && { icon: Edit2, label: 'Edit', onClick: () => onEdit(nextItem), color: 'bg-gradient-to-br from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700', show: true },
     onJumpToItem && { icon: ArrowRight, label: 'Go To', onClick: () => onJumpToItem(nextItem), color: 'bg-gradient-to-br from-purple-500 to-purple-600 hover:from-purple-600 hover:to-purple-700', show: true },
     { icon: ArrowLeft, label: 'Back', onClick: onBack, color: onBack ? 'bg-gradient-to-br from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800' : 'bg-gradient-to-br from-gray-400 to-gray-500', show: true },
+    onToggleSplurge && { icon: Sparkles, label: nextItem.is_splurge ? 'Un-splurge' : 'Splurge', onClick: () => onToggleSplurge(nextItem), color: nextItem.is_splurge ? 'bg-gradient-to-br from-rose-600 to-rose-700 hover:from-rose-700 hover:to-rose-800' : 'bg-gradient-to-br from-rose-400 to-pink-500 hover:from-rose-500 hover:to-pink-600', show: true },
     onUndo && { icon: Undo, label: 'Undo', onClick: onUndo, color: onUndo ? 'bg-gradient-to-br from-gray-600 to-gray-700 hover:from-gray-700 hover:to-gray-800' : 'bg-gradient-to-br from-gray-400 to-gray-500', show: true },
     onDeferItem && { icon: X, label: 'Remove', onClick: () => onDeferItem(nextItem), color: 'bg-gradient-to-br from-red-500 to-red-600 hover:from-red-600 hover:to-red-700', show: true },
     onAddNote && { icon: FileText, label: 'Note', onClick: () => onAddNote(nextItem), color: 'bg-gradient-to-br from-teal-500 to-teal-600 hover:from-teal-600 hover:to-teal-700', show: true },
@@ -419,13 +486,37 @@ const NextItemSuggestionContent = ({
     await savePriceValue(base + delta);
   };
 
+  // Mark-found — shared by the big button and the right-swipe gesture
+  const handleMarkFound = async () => {
+    setIsChecked(true);
+    playSound('check');
+    const priceValue = parseFloat(quickPrice);
+    if (!isNaN(priceValue) && priceValue >= 0 && onPriceUpdate) {
+      await onPriceUpdate(nextItem.id, priceValue);
+    }
+
+    // Trigger checkmark animation from this button to the item's checkbox
+    if (triggerCheckmarkAnimation && checkboxRef.current && nextItem) {
+      const targetCheckbox = document.querySelector(`[data-item-checkbox="${nextItem.id}"]`);
+      if (targetCheckbox) {
+        triggerCheckmarkAnimation(nextItem, checkboxRef.current, targetCheckbox);
+      }
+    }
+
+    if (onCheck) onCheck();
+  };
+
   return (
     <>
     <motion.div
       data-looking-for-next
       initial={{ opacity: 0, y: -10 }}
       animate={{ opacity: 1, y: 0 }}
-      className="mb-6 w-full max-w-full bg-gradient-to-r from-green-50 to-emerald-50 dark:from-green-900/20 dark:to-emerald-900/20 border-2 border-green-300 dark:border-green-700 rounded-xl shadow-lg relative overflow-hidden transition-all duration-300"
+      className={`mb-6 w-full max-w-full border-2 rounded-xl shadow-lg relative overflow-hidden transition-all duration-300 ${
+        nextItem.is_splurge
+          ? 'bg-gradient-to-r from-rose-50 to-pink-50 dark:from-rose-900/20 dark:to-pink-900/20 border-rose-300 dark:border-rose-700'
+          : 'bg-gradient-to-r from-green-50 to-emerald-50 dark:from-green-900/20 dark:to-emerald-900/20 border-green-300 dark:border-green-700'
+      }`}
     >
       {/* Visual Guide Banner */}
       {showGuide && (
@@ -494,6 +585,29 @@ const NextItemSuggestionContent = ({
             <span className="text-xs font-bold text-green-700 dark:text-green-300 uppercase tracking-wide">
               Looking for Next
             </span>
+            {progressTotal > 0 && (() => {
+              const pct = Math.min(1, progressChecked / progressTotal);
+              const R = 8; const C = 2 * Math.PI * R;
+              return (
+                <span className="relative inline-flex items-center justify-center"
+                  title={`${progressChecked} of ${progressTotal} checked off`}>
+                  <svg width="26" height="26" viewBox="0 0 26 26" className="-rotate-90">
+                    <title>{`${progressChecked} of ${progressTotal} items checked off`}</title>
+                    <circle cx="13" cy="13" r={R} fill="none" strokeWidth="3.5"
+                      className="stroke-green-200 dark:stroke-green-800" />
+                    <circle cx="13" cy="13" r={R} fill="none" strokeWidth="3.5"
+                      strokeLinecap="round"
+                      className="stroke-green-500"
+                      strokeDasharray={C}
+                      strokeDashoffset={C * (1 - pct)}
+                      style={{ transition: 'stroke-dashoffset 0.5s ease' }} />
+                  </svg>
+                  <span className="absolute text-[8px] font-bold text-green-700 dark:text-green-300">
+                    {Math.round(pct * 100)}%
+                  </span>
+                </span>
+              );
+            })()}
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -521,6 +635,30 @@ const NextItemSuggestionContent = ({
             </button>
           </div>
         </div>
+
+        {/* Running totals — cart so far, this aisle, whole list */}
+        {(tripTotal > 0 || aisleTotal > 0 || listTotal > 0) && (
+          <div className="flex items-center gap-3 mb-3 text-[11px] font-semibold flex-wrap">
+            {tripTotal > 0 && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700">
+                <Check className="w-3 h-3" />
+                In cart ${tripTotal.toFixed(2)}
+              </span>
+            )}
+            {aisleTotal > 0 && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 border border-blue-300 dark:border-blue-700">
+                <MapPin className="w-3 h-3" />
+                Aisle ${aisleTotal.toFixed(2)}
+              </span>
+            )}
+            {listTotal > 0 && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-300 dark:border-gray-600">
+                <DollarSign className="w-3 h-3" />
+                List ${listTotal.toFixed(2)}
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Button Guide — tooltip popup anchored to the ? button */}
         <Portal><AnimatePresence>
@@ -615,15 +753,38 @@ const NextItemSuggestionContent = ({
           )}
         </AnimatePresence></Portal>
 
-        {/* Item Info Row - Mobile Responsive (right-click opens actions) */}
-        <div
-          className="flex items-start gap-3 sm:gap-4 mb-3"
+        {/* Item Info Row - Mobile Responsive (right-click opens actions).
+            Swipe right = mark found, swipe left = cycle to the next item —
+            directional tint bands appear while dragging past ~30px. */}
+        <motion.div
+          drag="x"
+          dragConstraints={{ left: 0, right: 0 }}
+          dragElastic={0.3}
+          onDrag={(e, info) => setSwipeX(info.offset.x)}
+          onDragEnd={(e, info) => {
+            setSwipeX(0);
+            if (info.offset.x > 90) handleMarkFound();
+            else if (info.offset.x < -90) onCycle?.();
+          }}
+          className="relative flex items-start gap-3 sm:gap-4 mb-3 touch-pan-y rounded-xl"
           onContextMenu={(e) => {
             if (!moreActions.length) return;
             e.preventDefault();
             setCtxMenu({ x: e.clientX, y: e.clientY });
           }}
         >
+          {swipeX > 30 && (
+            <div className="absolute inset-0 rounded-xl bg-green-500/20 border-2 border-green-500/60 flex items-center pl-3 pointer-events-none z-10">
+              <Check className="w-6 h-6 text-green-600" strokeWidth={3} />
+              <span className="ml-1 text-xs font-bold text-green-700 dark:text-green-300">Found</span>
+            </div>
+          )}
+          {swipeX < -30 && (
+            <div className="absolute inset-0 rounded-xl bg-blue-500/20 border-2 border-blue-500/60 flex items-center justify-end pr-3 pointer-events-none z-10">
+              <span className="mr-1 text-xs font-bold text-blue-700 dark:text-blue-300">Next</span>
+              <Repeat className="w-6 h-6 text-blue-600" strokeWidth={3} />
+            </div>
+          )}
           {/* Large Icon — tap to quick-swap via the icon picker */}
           <button
             type="button"
@@ -635,7 +796,7 @@ const NextItemSuggestionContent = ({
             className={`text-5xl sm:text-6xl flex-shrink-0 leading-none ${onIconChange ? 'tap-target rounded-xl' : ''}`}
             title={onIconChange ? 'Change item icon' : undefined}
           >
-            <ItemIcon icon={nextItem.item_icon} emojiClass="text-5xl sm:text-6xl" imgClass="w-14 h-14 sm:w-16 sm:h-16 rounded-xl object-cover" />
+            <ItemIcon icon={nextItem.item_icon} emojiClass="text-5xl sm:text-6xl" imgClass="w-14 h-14 sm:w-16 sm:h-16 rounded-xl object-cover ring-2 ring-green-300 dark:ring-green-700 shadow-md" />
           </button>
           
           <div className="flex-1 min-w-0">
@@ -644,60 +805,54 @@ const NextItemSuggestionContent = ({
               {nextItem.item_name}
             </h3>
 
-            {/* Mobile: Quantity and Checkbox stacked below name */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-              {/* Quantity Controls */}
-              <div className="flex items-center gap-1.5 sm:gap-2 bg-gray-100 dark:bg-gray-800 rounded-lg sm:rounded-xl px-2 sm:px-3 py-1.5 sm:py-2 shadow-md">
-                <button
-                  onClick={() => {
-                    if (onQuantityChange) {
-                      onQuantityChange(nextItem, -1);
-                    }
-                  }}
-                  className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg bg-white dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors flex-shrink-0"
-                >
-                  <Minus className="w-4 h-4 sm:w-5 sm:h-5" />
-                </button>
-                <span className="text-base sm:text-lg font-bold text-gray-900 dark:text-white min-w-[60px] sm:min-w-[80px] text-center">
-                  {formatQuantityPlain(nextItem.quantity || 1)} {nextItem.unit || ''}
-                </span>
-                <button
-                  onClick={() => {
-                    if (onQuantityChange) {
-                      onQuantityChange(nextItem, 1);
-                    }
-                  }}
-                  className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg bg-white dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors flex-shrink-0"
-                >
-                  <Plus className="w-4 h-4 sm:w-5 sm:h-5" />
-                </button>
-              </div>
+            {/* Control deck — quantity stepper, Mark Found, aisle picker.
+                Wraps on mobile: stepper + aisle share a row, Mark Found
+                takes a full-width thumb row below. */}
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Quantity — tactile stepper: colored -/+ tiles, big
+                  readout with the unit labeled underneath */}
+              {showQuantity !== false && (
+                <div className="flex items-center gap-1 bg-white dark:bg-gray-800 rounded-2xl border-2 border-b-4 border-gray-200 dark:border-gray-600 border-b-gray-300 dark:border-b-gray-500 px-1.5 py-1.5 shadow-md self-start">
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.82 }}
+                    onClick={() => onQuantityChange?.(nextItem, -1)}
+                    className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800/60 hover:bg-red-200 dark:hover:bg-red-900/50 transition-colors"
+                    title="One less"
+                  >
+                    <Minus className="w-5 h-5" strokeWidth={2.75} />
+                  </motion.button>
+                  <div className="min-w-[64px] sm:min-w-[80px] text-center px-1">
+                    <span className="block text-xl font-bold text-gray-900 dark:text-white leading-none">
+                      {formatQuantityPlain(nextItem.quantity || 1)}
+                    </span>
+                    <span className="block text-[10px] font-semibold uppercase tracking-wider text-gray-400 mt-0.5">
+                      {nextItem.unit || 'qty'}
+                    </span>
+                  </div>
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.82 }}
+                    onClick={() => onQuantityChange?.(nextItem, 1)}
+                    className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center bg-green-100 dark:bg-green-900/30 text-green-600 dark:text-green-400 border border-green-200 dark:border-green-800/60 hover:bg-green-200 dark:hover:bg-green-900/50 transition-colors"
+                    title="One more"
+                  >
+                    <Plus className="w-5 h-5" strokeWidth={2.75} />
+                  </motion.button>
+                </div>
+              )}
 
-              {/* Found checkbox — same 3D spring check as the list rows,
-                  scaled up so it stays the primary action on this card */}
+              {/* Mark Found — the primary action, rendered as a full
+                  green 3D button with the spring-check tile inside */}
               <motion.button
                 ref={checkboxRef}
-                onClick={async () => {
-                  setIsChecked(true);
-                  playSound('check');
-                  const priceValue = parseFloat(quickPrice);
-                  if (!isNaN(priceValue) && priceValue >= 0 && onPriceUpdate) {
-                    await onPriceUpdate(nextItem.id, priceValue);
-                  }
-
-                  // Trigger checkmark animation from this button to the item's checkbox
-                  if (triggerCheckmarkAnimation && checkboxRef.current && nextItem) {
-                    // Find the target checkbox in the item list
-                    const targetCheckbox = document.querySelector(`[data-item-checkbox="${nextItem.id}"]`);
-                    if (targetCheckbox) {
-                      triggerCheckmarkAnimation(nextItem, checkboxRef.current, targetCheckbox);
-                    }
-                  }
-
-                  if (onCheck) onCheck();
-                }}
-                className="flex items-center gap-3 flex-shrink-0 select-none"
-                whileTap={{ scale: 0.92 }}
+                onClick={handleMarkFound}
+                className={`flex items-center justify-center sm:justify-start gap-2.5 w-full sm:w-auto sm:self-start order-last rounded-2xl border-2 border-b-4 active:border-b-2 px-4 py-2 min-h-[52px] shadow-md select-none transition-colors ${
+                  isChecked
+                    ? 'bg-green-600 border-green-500 border-b-green-800'
+                    : 'bg-gradient-to-br from-green-500 to-emerald-600 border-green-400/70 border-b-emerald-800 hover:from-green-400 hover:to-emerald-500'
+                }`}
+                whileTap={{ scale: 0.95, y: 2 }}
                 title={isChecked ? 'Found!' : 'Mark item as found'}
               >
                 <motion.span
@@ -705,10 +860,10 @@ const NextItemSuggestionContent = ({
                     ? { scale: [1, 1.25, 0.95, 1.05, 1], rotate: [0, -10, 10, -5, 0] }
                     : { scale: 1 }}
                   transition={{ duration: 0.45, ease: 'easeOut' }}
-                  className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl border-2 border-b-4 flex items-center justify-center transition-colors ${
+                  className={`w-7 h-7 rounded-lg border-2 flex items-center justify-center shrink-0 transition-colors ${
                     isChecked
-                      ? 'bg-green-500 border-green-500 border-b-green-700'
-                      : 'bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-500 border-b-gray-400 dark:border-b-gray-600 hover:border-green-400 dark:hover:border-green-500 hover:border-b-green-500'
+                      ? 'bg-white border-white'
+                      : 'bg-white/15 border-white/50'
                   }`}
                 >
                   {isChecked && (
@@ -717,13 +872,11 @@ const NextItemSuggestionContent = ({
                       animate={{ scale: 1, opacity: 1 }}
                       transition={{ type: 'spring', stiffness: 500, damping: 15 }}
                     >
-                      <Check className="w-6 h-6 text-white" strokeWidth={4} />
+                      <Check className="w-5 h-5 text-green-600" strokeWidth={4} />
                     </motion.span>
                   )}
                 </motion.span>
-                <span className={`font-bold text-sm sm:text-base ${
-                  isChecked ? 'text-green-600 dark:text-green-400' : 'text-gray-700 dark:text-gray-300'
-                }`}>
+                <span className="font-bold text-sm sm:text-base text-white">
                   {isChecked ? 'Found!' : 'Mark Found'}
                 </span>
               </motion.button>
@@ -750,77 +903,44 @@ const NextItemSuggestionContent = ({
               )}
             </div>
             
-            {/* Store, Category, Price, Aisle Row - REORDERED */}
-            <div className="flex items-center gap-3 flex-wrap mt-2">
+            {/* Context chips — store / category / price / aisle, one
+                visual family. Clickable chips carry a chevron. */}
+            <div className="flex items-center gap-2 flex-wrap mt-2">
               {storeName && (
-                <div className="flex items-center gap-2 bg-blue-500 px-4 py-2 rounded-xl shadow-md">
-                  <Store className="w-5 h-5 text-white" />
-                  <div className="flex flex-col">
-                    <span className="text-[10px] font-semibold uppercase tracking-wide text-blue-100 leading-none">Shopping at</span>
-                    <span className="text-base font-bold text-white leading-tight">{storeName}</span>
-                  </div>
-                </div>
+                <InfoChip icon={Store} label="Shopping at" value={storeName} tint="blue" />
               )}
-              
-              {/* Category - Always show if available — click to quick-change */}
               {showCategory && (nextItem.category_name || nextItem.category) && (
-                <button
-                  type="button"
+                <InfoChip
+                  icon={Tag}
+                  label="Category"
+                  value={nextItem.category_name || nextItem.category}
+                  tint="orange"
+                  title="Change category"
                   onClick={(e) => {
                     const r = e.currentTarget.getBoundingClientRect();
                     setCatAnchor({ cx: r.left + r.width / 2, top: r.top, bottom: r.bottom });
                     setShowCategoryPicker(true);
                   }}
-                  title="Change category"
-                  className="flex items-center gap-2 bg-orange-500 hover:bg-orange-600 px-4 py-2 rounded-xl shadow-md transition-colors"
-                >
-                  <span className="text-base font-bold text-white">
-                    📍 {nextItem.category_name || nextItem.category}
-                  </span>
-                </button>
+                />
               )}
-              
-              {/* Default Price */}
               {showPrice && nextItem.price && (
-                <div className="flex items-center gap-2 bg-green-500 px-4 py-2 rounded-xl shadow-md">
-                  <DollarSign className="w-5 h-5 text-white" />
-                  <div className="flex flex-col">
-                    <span className="text-[10px] font-bold uppercase tracking-wide text-white/95 leading-none drop-shadow-sm">
-                      Default Price
-                    </span>
-                    <span className={`text-lg font-bold text-white leading-tight`}>
-                      ${(nextItem.price * (nextItem.quantity || 1)).toFixed(2)}
-                    </span>
-                  </div>
-                </div>
+                <InfoChip
+                  icon={DollarSign}
+                  label="Default price"
+                  value={`$${(nextItem.price * (nextItem.quantity || 1)).toFixed(2)}`}
+                  tint="green"
+                />
               )}
-              
-              {/* Confirmed Aisle — blue/white badge */}
               {showAisle && nextItem.aisle && (
-                <div className="flex items-center gap-2 bg-blue-600 px-4 py-2 rounded-xl shadow-md">
-                  <MapPin className="w-5 h-5 text-white" />
-                  <div className="flex flex-col">
-                    <span className="text-xs text-blue-100 leading-none">Aisle</span>
-                    <span className="text-lg font-bold text-white leading-tight">
-                      {nextItem.aisle}
-                    </span>
-                  </div>
-                </div>
+                <InfoChip icon={MapPin} label="Aisle" value={nextItem.aisle} tint="blue" />
               )}
-              
-              {/* Most Likely Aisle - Only show when we have a predicted aisle number from MDL */}
               {showAisle && !nextItem.aisle && predictedAisle && (
-                <div className="flex items-center gap-2 bg-amber-500 px-4 py-2 rounded-xl shadow-md">
-                  <MapPin className="w-5 h-5 text-white" />
-                  <div className="flex flex-col">
-                    <span className="text-xs text-amber-100 leading-none">
-                      Most Likely Aisle {aisleConfidence && `(${Math.round(aisleConfidence * 100)}%)`}
-                    </span>
-                    <span className="text-lg font-bold text-white leading-tight">
-                      Aisle {predictedAisle}
-                    </span>
-                  </div>
-                </div>
+                <InfoChip
+                  icon={MapPin}
+                  label={`Most likely aisle${aisleConfidence ? ` · ${Math.round(aisleConfidence * 100)}%` : ''}`}
+                  value={`Aisle ${predictedAisle}`}
+                  tint="amber"
+                />
               )}
             </div>
             
@@ -848,7 +968,7 @@ const NextItemSuggestionContent = ({
               </div>
             )}
           </div>
-        </div>
+        </motion.div>
 
         {/* Section separator */}
         <div className="border-t-2 border-dashed border-green-300/70 dark:border-green-700/60 mb-3" />
@@ -871,39 +991,72 @@ const NextItemSuggestionContent = ({
 
         {/* Action Buttons - Organized in Groups */}
         <div className="space-y-3">
-          {/* Quick Price Entry - Redesigned */}
-          {!isChecked && (
-            <div className="bg-blue-50 dark:bg-blue-900/20 border-2 border-blue-300 dark:border-blue-700 rounded-lg p-3">
+          {/* Quick Price Entry — a widget with standard controls: hide pill
+              + settings gear (size / auto-hide / enable live in the
+              looking-for-next widget schema). Controls sit inline in the
+              header (not corner chips) so they never overlap on mobile. */}
+          {!isChecked && !priceEnabled && (
+            <div className="flex items-center justify-between gap-2 py-1.5 px-3 rounded-xl border border-dashed border-blue-300 dark:border-blue-700 text-blue-400 dark:text-blue-500">
+              <button type="button" onClick={() => setWSetting('priceWidgetEnabled', true)}
+                className="flex items-center gap-2 text-[11px] font-medium hover:text-blue-600 dark:hover:text-blue-300 transition-colors">
+                <Eye className="w-3.5 h-3.5" /> Quick Price hidden — show
+              </button>
+              <WidgetSettingsButton widgetId="looking-for-next" fields={['priceWidgetEnabled', 'priceWidgetSize', 'priceControlsAutoHide']} />
+            </div>
+          )}
+          {!isChecked && priceEnabled && (
+            <div className={`bg-blue-50 dark:bg-blue-900/20 border-2 border-blue-300 dark:border-blue-700 rounded-lg ${PZ.box}`}>
               <div className="flex items-center justify-between mb-2">
                 <div className="flex items-center gap-2">
                   <DollarSign className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-                  <label className="text-sm font-semibold text-blue-700 dark:text-blue-300">
+                  <span className={`${PZ.head} font-semibold text-blue-700 dark:text-blue-300`}>
                     Quick Price Entry
-                  </label>
+                  </span>
                 </div>
-                <div className="flex items-center gap-2">
-                  {showPriceInput && (
+                <div className="flex items-center gap-1.5">
+                  {(!priceAutoHide || priceControlsOpen) && showPriceInput && (
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
                         setShowPriceInput(false);
                       }}
-                      className="px-3 py-1 bg-gray-500 hover:bg-gray-600 text-white text-xs font-semibold rounded-lg transition-colors"
+                      className="px-2.5 py-1 sm:px-3 bg-gray-500 hover:bg-gray-600 text-white text-[11px] sm:text-xs font-semibold rounded-lg transition-colors"
                     >
                       ← Back
                     </button>
                   )}
-                  {quickPrice && (
+                  {(!priceAutoHide || priceControlsOpen) && quickPrice && (
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
                         setQuickPrice('');
                       }}
-                      className="px-3 py-1 bg-red-500 hover:bg-red-600 text-white text-xs font-semibold rounded-lg transition-colors"
+                      className="px-2.5 py-1 sm:px-3 bg-red-500 hover:bg-red-600 text-white text-[11px] sm:text-xs font-semibold rounded-lg transition-colors"
                     >
                       Clear
                     </button>
                   )}
+                  {priceAutoHide && (
+                    <button
+                      type="button"
+                      onClick={() => setPriceControlsOpen((v) => !v)}
+                      title={priceControlsOpen ? 'Hide price controls' : 'Show price controls'}
+                      className={`w-6 h-6 rounded-full flex items-center justify-center border transition-colors ${priceControlsOpen ? 'bg-blue-500 border-blue-600 text-white' : 'bg-white dark:bg-gray-800 border-blue-300 dark:border-blue-700 text-blue-500'}`}
+                    >
+                      <ChevronDown className={`w-3.5 h-3.5 transition-transform ${priceControlsOpen ? 'rotate-180' : ''}`} />
+                    </button>
+                  )}
+                  {/* Standard widget chrome — settings gear + hide, inline
+                      and small so mobile headers never overlap. */}
+                  <WidgetSettingsButton widgetId="looking-for-next" fields={['priceWidgetEnabled', 'priceWidgetSize', 'priceControlsAutoHide']} />
+                  <button
+                    type="button"
+                    onClick={() => setWSetting('priceWidgetEnabled', false)}
+                    title="Hide Quick Price widget"
+                    className="w-5 h-5 rounded-full bg-white dark:bg-gray-800 border border-blue-300 dark:border-blue-700 flex items-center justify-center text-blue-400 hover:text-blue-600"
+                  >
+                    <EyeOff className="w-3 h-3" />
+                  </button>
                 </div>
               </div>
 
@@ -1015,7 +1168,7 @@ const NextItemSuggestionContent = ({
                     className="cursor-pointer hover:bg-blue-50 dark:hover:bg-blue-900/10 p-2 rounded-lg transition-colors"
                   >
                     <div className="flex items-baseline gap-3">
-                      <div className="text-3xl font-bold text-blue-600 dark:text-blue-400">
+                      <div className={`${PZ.price} font-bold text-blue-600 dark:text-blue-400`}>
                         ${quickPrice || '0.00'}
                       </div>
                       {nextItem.price && (
@@ -1050,36 +1203,37 @@ const NextItemSuggestionContent = ({
                 </div>
               )}
 
-              {/* Quick adjust chips - save immediately */}
-              {!showPriceInput && (
+              {/* Quick adjust chips - save immediately (collapses behind
+                  the chevron toggle when auto-hide is on) */}
+              {!showPriceInput && (!priceAutoHide || priceControlsOpen) && (
                 <div className="grid grid-cols-5 gap-1.5">
                   <button
                     onClick={(e) => { e.stopPropagation(); adjustPrice(-1); }}
-                    className="py-1.5 px-1 rounded-lg bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400 text-xs font-bold hover:bg-red-200 dark:hover:bg-red-900/50 active:scale-95 transition-all"
+                    className={`${PZ.chip} px-1 rounded-lg bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400 font-bold hover:bg-red-200 dark:hover:bg-red-900/50 active:scale-95 transition-all`}
                   >
                     -$1
                   </button>
                   <button
                     onClick={(e) => { e.stopPropagation(); adjustPrice(-0.5); }}
-                    className="py-1.5 px-1 rounded-lg bg-orange-100 dark:bg-orange-900/30 text-orange-700 dark:text-orange-400 text-xs font-bold hover:bg-orange-200 dark:hover:bg-orange-900/50 active:scale-95 transition-all"
+                    className={`${PZ.chip} px-1 rounded-lg bg-orange-100 dark:bg-orange-900/30 text-orange-700 dark:text-orange-400 font-bold hover:bg-orange-200 dark:hover:bg-orange-900/50 active:scale-95 transition-all`}
                   >
                     -50¢
                   </button>
                   <button
                     onClick={(e) => { e.stopPropagation(); adjustPrice(0.5); }}
-                    className="py-1.5 px-1 rounded-lg bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 text-xs font-bold hover:bg-green-200 dark:hover:bg-green-900/50 active:scale-95 transition-all"
+                    className={`${PZ.chip} px-1 rounded-lg bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 font-bold hover:bg-green-200 dark:hover:bg-green-900/50 active:scale-95 transition-all`}
                   >
                     +50¢
                   </button>
                   <button
                     onClick={(e) => { e.stopPropagation(); adjustPrice(1); }}
-                    className="py-1.5 px-1 rounded-lg bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400 text-xs font-bold hover:bg-emerald-200 dark:hover:bg-emerald-900/50 active:scale-95 transition-all"
+                    className={`${PZ.chip} px-1 rounded-lg bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400 font-bold hover:bg-emerald-200 dark:hover:bg-emerald-900/50 active:scale-95 transition-all`}
                   >
                     +$1
                   </button>
                   <button
                     onClick={(e) => { e.stopPropagation(); savePriceValue(0); }}
-                    className="py-1.5 px-1 rounded-lg bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 text-xs font-bold hover:bg-gray-300 dark:hover:bg-gray-600 active:scale-95 transition-all"
+                    className={`${PZ.chip} px-1 rounded-lg bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 font-bold hover:bg-gray-300 dark:hover:bg-gray-600 active:scale-95 transition-all`}
                     title="Mark as free / $0"
                   >
                     Free
@@ -1092,48 +1246,80 @@ const NextItemSuggestionContent = ({
           {/* Section separator */}
           <div className="border-t-2 border-dashed border-green-300/70 dark:border-green-700/60" />
 
-          {/* Quick Actions - Clean Layout */}
-          <div className="flex items-center justify-center gap-3">
-            {/* Cycle Button — rotate to the next item; wraps around,
-                nothing gets hidden (real Skip lives in More actions) */}
+          {/* Quick Actions — Cycle + More toggle. More expands an inline
+              action tray (same on every device — no radial menu, no sheet) */}
+          <div className="flex items-center justify-center gap-4">
             {(onCycle || onSkip) && (
               <motion.button
-                whileTap={{ scale: 0.95 }}
-                whileHover={{ scale: 1.05 }}
+                whileTap={{ scale: 0.94, y: 2 }}
+                whileHover={{ scale: 1.04, y: -1 }}
                 onClick={() => (onCycle ? onCycle(nextItem) : onSkip(nextItem))}
-                className="flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-br from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 text-white rounded-xl font-semibold shadow-lg hover:shadow-xl transition-shadow min-h-[44px]"
+                className="flex items-center justify-center gap-2 px-5 py-2.5 bg-gradient-to-br from-orange-500 to-amber-600 hover:from-orange-400 hover:to-amber-500 text-white rounded-2xl border-2 border-b-4 border-orange-300/60 border-b-orange-800 font-semibold shadow-lg hover:shadow-xl transition-shadow min-h-[48px]"
                 title="Cycle to the next item — loops back around"
               >
                 <Repeat className="w-5 h-5" />
                 <span className="text-sm sm:text-base">Cycle</span>
               </motion.button>
             )}
-            
-            {/* More Actions - radial menu on desktop, bottom sheet on touch devices */}
-            {deviceType === 'desktop' ? (
-              <CustomRadialMenu
-                primaryAction={{
-                  icon: MoreHorizontal,
-                  label: 'More Actions',
-                  className: 'bg-gradient-to-br from-gray-600 to-gray-700 hover:from-gray-700 hover:to-gray-800'
-                }}
-                actions={moreActions}
-                shape="list"
-                size="md"
-              />
-            ) : (
-              <motion.button
-                whileTap={{ scale: 0.95 }}
-                whileHover={{ scale: 1.05 }}
-                onClick={() => setShowMoreActions(true)}
-                className="flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-br from-gray-600 to-gray-700 hover:from-gray-700 hover:to-gray-800 text-white rounded-xl font-semibold shadow-lg hover:shadow-xl transition-shadow min-h-[44px]"
-                title="More actions"
+
+            <motion.button
+              whileTap={{ scale: 0.94, y: 2 }}
+              whileHover={{ scale: 1.04 }}
+              onClick={() => setShowMoreActions((v) => !v)}
+              className={`flex items-center justify-center gap-2 px-5 py-2.5 text-white rounded-2xl border-2 border-b-4 font-semibold shadow-lg hover:shadow-xl transition-all min-h-[48px] ${
+                showMoreActions
+                  ? 'bg-gradient-to-br from-slate-700 to-slate-900 border-slate-500/60 border-b-slate-950'
+                  : 'bg-gradient-to-br from-slate-600 to-slate-700 hover:from-slate-500 hover:to-slate-600 border-slate-400/50 border-b-slate-900'
+              }`}
+              title={showMoreActions ? 'Hide actions' : 'More actions'}
+              aria-expanded={showMoreActions}
+            >
+              <motion.span
+                animate={{ rotate: showMoreActions ? 180 : 0 }}
+                transition={{ type: 'spring', stiffness: 300, damping: 20 }}
+                className="flex"
               >
-                <MoreHorizontal className="w-5 h-5" />
-                <span className="text-sm sm:text-base">More</span>
-              </motion.button>
-            )}
+                <ChevronDown className="w-5 h-5" />
+              </motion.span>
+              <span className="text-sm sm:text-base">More</span>
+            </motion.button>
           </div>
+
+          {/* Inline action tray — expands as a horizontal scroll strip
+              of pill actions; stays open until the More button toggles
+              it shut, so several actions can fire in a row. */}
+          <AnimatePresence>
+            {showMoreActions && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ type: 'spring', stiffness: 320, damping: 30 }}
+                className="overflow-hidden"
+              >
+                <div className="flex gap-2 pt-3 overflow-x-auto scrollbar-3d pb-1 -mx-1 px-1">
+                  {moreActions.map((action, i) => {
+                    const Icon = action.icon;
+                    return (
+                      <motion.button
+                        key={action.label}
+                        type="button"
+                        initial={{ opacity: 0, x: -12, scale: 0.9 }}
+                        animate={{ opacity: 1, x: 0, scale: 1 }}
+                        transition={{ delay: i * 0.03, type: 'spring', stiffness: 400, damping: 24 }}
+                        whileTap={{ scale: 0.92 }}
+                        onClick={() => action.onClick?.()}
+                        className={`${action.color} text-white rounded-xl px-3.5 py-2.5 flex items-center gap-2 shadow-md shrink-0 min-h-[48px]`}
+                      >
+                        <Icon className="w-5 h-5 shrink-0" />
+                        <span className="text-xs font-semibold whitespace-nowrap">{action.label}</span>
+                      </motion.button>
+                    );
+                  })}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
         {/* Same Aisle Items - Grouped for efficiency */}
@@ -1156,16 +1342,41 @@ const NextItemSuggestionContent = ({
               ref={grabTheseScrollRef}
               className="max-h-[400px] overflow-y-auto space-y-2 pr-2 scrollbar-hybrid"
             >
-              {sameAisleItems.map((item, index) => (
+              {sameAisleItems.map((item, index) => {
+                // Full item-action surface — same handlers the real list
+                // rows use (check, edit, note, copy/move, N/A, remove)
+                const rowActions = [
+                  { icon: Check, label: item.is_checked ? 'Uncheck item' : 'Check off', onClick: () => onCheck?.(item) },
+                  onToggleSplurge && { icon: Sparkles, label: item.is_splurge ? 'Remove splurge mark' : 'Mark as splurge', color: 'text-rose-500', onClick: () => onToggleSplurge(item) },
+                  onEdit && { icon: Edit2, label: 'Edit', onClick: () => onEdit(item) },
+                  onAddNote && { icon: FileText, label: 'Add note', onClick: () => onAddNote(item) },
+                  onCopyMove && { icon: Store, label: 'Copy / move to list', onClick: () => onCopyMove(item) },
+                  onMarkUnavailable && { icon: AlertCircle, label: 'Mark unavailable', onClick: () => onMarkUnavailable(item) },
+                  { separator: true },
+                  onDeferItem && { icon: Trash2, label: 'Remove', color: 'text-red-500', onClick: () => onDeferItem(item) },
+                ].filter(Boolean);
+                return (
+                <CustomContextMenu key={item.id} items={rowActions} trigger="both">
+                <CustomSwipeActions
+                  disabled={deviceType === 'desktop'}
+                  leftActions={[
+                    onEdit && { icon: Edit2, color: 'bg-blue-500', bgColor: 'rgba(59, 130, 246, 1)', onClick: () => onEdit(item) },
+                    onAddNote && { icon: FileText, color: 'bg-teal-500', bgColor: 'rgba(20, 184, 166, 1)', onClick: () => onAddNote(item) },
+                  ].filter(Boolean)}
+                  rightActions={[
+                    onDeferItem && { icon: Trash2, color: 'bg-red-500', bgColor: 'rgba(239, 68, 68, 1)', onClick: () => onDeferItem(item) },
+                  ].filter(Boolean)}
+                >
                 <motion.div
-                  key={item.id}
                   initial={{ opacity: 0, x: -20 }}
                   animate={{ opacity: 1, x: 0 }}
                   transition={{ delay: index * 0.05 }}
                   layout
                   className={`bg-white dark:bg-gray-800 border-2 rounded-lg p-3 flex items-center gap-3 ${
-                    item.is_checked 
-                      ? 'border-green-400 dark:border-green-600 bg-green-50 dark:bg-green-900/20' 
+                    item.is_checked
+                      ? 'border-green-400 dark:border-green-600 bg-green-50 dark:bg-green-900/20'
+                      : item.is_splurge
+                      ? 'border-rose-300 dark:border-rose-600 bg-rose-50 dark:bg-rose-900/20'
                       : 'border-gray-200 dark:border-gray-700 hover:border-green-300 dark:hover:border-green-600'
                   }`}
                 >
@@ -1235,26 +1446,31 @@ const NextItemSuggestionContent = ({
                     </div>
                   </div>
 
-                  {/* Quantity stepper — same handler as the main card */}
+                  {/* Quantity stepper — mini version of the main card's
+                      colored-tile stepper */}
                   {onQuantityChange && !item.is_checked && (
-                    <div className="flex items-center gap-1 flex-shrink-0 bg-gray-100 dark:bg-gray-700 rounded-lg px-1 py-0.5">
-                      <button
+                    <div className="flex items-center gap-1 flex-shrink-0 bg-white dark:bg-gray-800 rounded-xl border-2 border-b-4 border-gray-200 dark:border-gray-600 border-b-gray-300 dark:border-b-gray-500 px-1 py-0.5">
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.82 }}
                         onClick={() => onQuantityChange(item, -1)}
-                        className="w-6 h-6 rounded flex items-center justify-center text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 active:scale-90 transition-all"
+                        className="w-6 h-6 rounded-lg flex items-center justify-center bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400 hover:bg-red-200 dark:hover:bg-red-900/50 transition-colors"
                         title="Decrease quantity"
                       >
-                        <Minus className="w-3.5 h-3.5" />
-                      </button>
+                        <Minus className="w-3.5 h-3.5" strokeWidth={2.75} />
+                      </motion.button>
                       <span className="text-xs font-bold text-gray-800 dark:text-gray-200 min-w-[2.5rem] text-center">
                         {formatQuantityPlain(item.quantity || 1)}{item.unit ? ` ${item.unit}` : ''}
                       </span>
-                      <button
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.82 }}
                         onClick={() => onQuantityChange(item, 1)}
-                        className="w-6 h-6 rounded flex items-center justify-center text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 active:scale-90 transition-all"
+                        className="w-6 h-6 rounded-lg flex items-center justify-center bg-green-100 dark:bg-green-900/30 text-green-600 dark:text-green-400 hover:bg-green-200 dark:hover:bg-green-900/50 transition-colors"
                         title="Increase quantity"
                       >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
+                        <Plus className="w-3.5 h-3.5" strokeWidth={2.75} />
+                      </motion.button>
                     </div>
                   )}
                   {(!onQuantityChange || item.is_checked) && item.quantity && (
@@ -1272,7 +1488,10 @@ const NextItemSuggestionContent = ({
                     </div>
                   )}
                 </motion.div>
-              ))}
+                </CustomSwipeActions>
+                </CustomContextMenu>
+                );
+              })}
             </div>
             
             {/* Total for aisle items */}
@@ -1324,53 +1543,6 @@ const NextItemSuggestionContent = ({
         )}
       </AnimatePresence></Portal>
 
-      {/* Mobile More Actions - bottom sheet (mobile only) */}
-      <Portal><AnimatePresence>
-        {showMoreActions && (
-          <>
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setShowMoreActions(false)}
-              className="fixed inset-0 bg-black/20 z-[100]"
-            />
-            <motion.div
-              initial={{ y: '100%' }}
-              animate={{ y: 0 }}
-              exit={{ y: '100%' }}
-              transition={{ type: 'spring', damping: 30, stiffness: 300 }}
-              className="fixed bottom-0 inset-x-0 z-[101] bg-white dark:bg-gray-800 rounded-t-3xl shadow-2xl p-4 pb-8"
-            >
-              <div className="w-10 h-1 bg-gray-300 dark:bg-gray-600 rounded-full mx-auto mb-3" />
-              <p className="text-center text-sm font-semibold text-gray-500 dark:text-gray-400 mb-3">
-                More Actions
-              </p>
-              <div className="grid grid-cols-4 gap-2">
-                {moreActions.map((action, index) => {
-                  const Icon = action.icon;
-                  return (
-                    <motion.button
-                      key={index}
-                      whileTap={{ scale: 0.92 }}
-                      onClick={() => {
-                        setShowMoreActions(false);
-                        if (action.onClick) action.onClick();
-                      }}
-                      className={`${action.color} text-white rounded-xl p-3 flex flex-col items-center justify-center gap-1.5 shadow-md min-h-[64px]`}
-                    >
-                      <Icon className="w-5 h-5" />
-                      <span className="text-[11px] font-semibold leading-tight text-center">
-                        {action.label}
-                      </span>
-                    </motion.button>
-                  );
-                })}
-              </div>
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence></Portal>
     </motion.div>
 
       {/* Anchored quick-category picker for the current next item —

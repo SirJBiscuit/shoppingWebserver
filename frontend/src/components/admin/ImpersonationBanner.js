@@ -11,8 +11,11 @@ const ImpersonationBanner = () => {
   if (!impersonator || !asName) return null;
 
   const exit = () => {
+    const savedUser = localStorage.getItem('impersonator_user');
     localStorage.setItem('token', impersonator);
+    if (savedUser) localStorage.setItem('user', savedUser);
     localStorage.removeItem('impersonator_token');
+    localStorage.removeItem('impersonator_user');
     localStorage.removeItem('impersonated_as');
     window.location.href = '/';
   };

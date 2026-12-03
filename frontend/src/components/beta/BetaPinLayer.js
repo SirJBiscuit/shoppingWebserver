@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
-import { motion } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import FormattedNote from '../FormattedNote';
 import BetaChatroom from './BetaChatroom';
 import BetaChat from './BetaChat';
@@ -832,6 +832,7 @@ const BetaPinLayer = () => {
   const [trainingOpen, setTrainingOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [mobileRailOpen, setMobileRailOpen] = useState(false); // mobile pull-out rail drawer
+  const [condensedGroup, setCondensedGroup] = useState(null); // expanded group in condensed rail mode
   const railCollapsed = useRailCollapsed(); // the admin rail folds away to a tab above itself
   const [services, setServices] = useState(null);
   // standby (idle maintenance page) and unknown (unprobeable, e.g. the
@@ -3165,25 +3166,86 @@ const BetaPinLayer = () => {
               : (railCollapsed ? <PanelRightClose className="w-3.5 h-3.5" /> : <PanelRightOpen className="w-3.5 h-3.5" />)}
           </button>
           {!railCollapsed && (
-          <div className={`flex flex-col items-center gap-1 bg-slate-900/90 border border-slate-700 ${floatSide === 'left' ? 'rounded-r-xl border-l-0' : 'rounded-l-xl border-r-0'} py-2 px-1.5 shadow-xl max-h-[72vh] overflow-y-auto scrollbar-3d`}>
-          {railGroups.map((g) => (
-            <React.Fragment key={g.label}>
-              {railBand(g.accent, g.label)}
-              {g.tools.map((t) => railBtn(t.key, t.icon, g.accent, t.active, t.tip, t.desc, t.go, t.badge))}
-            </React.Fragment>
-          ))}
+          /* Scroll is viewport-bounded (not a fixed vh) so the rail can
+             never extend past the top of the screen regardless of how many
+             corner buttons are stacked beneath it. When the admin viewer
+             is open the rail switches to a condensed accordion — one chip
+             per tool group that expands its buttons inline — so the whole
+             tool set still fits beside the viewer panel. */
+          <div
+            className={`flex flex-col items-center gap-1 bg-slate-900/90 border border-slate-700 ${floatSide === 'left' ? 'rounded-r-xl border-l-0' : 'rounded-l-xl border-r-0'} py-2 px-1.5 shadow-xl overflow-y-auto scrollbar-3d`}
+            style={{ maxHeight: `calc(100vh - ${railBelow + 130}px)` }}
+          >
+          <AnimatePresence mode="wait" initial={false}>
+          {panelOpen && !isMobile ? (
+            <motion.div key="condensed" initial={{ opacity: 0, scale: 0.85 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.85 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 28 }}
+              className="flex flex-col items-center gap-1">
+              {railGroups.map((g) => {
+                const anyActive = g.tools.some((t) => t.active);
+                const GroupIcon = g.tools[0].icon;
+                const isOpen = condensedGroup === g.label;
+                return (
+                  <React.Fragment key={g.label}>
+                    <button type="button"
+                      onClick={() => setCondensedGroup((cur) => cur === g.label ? null : g.label)}
+                      className={`w-7 h-7 rounded-lg transition relative flex items-center justify-center ${isOpen || anyActive ? RAIL_ACCENT[g.accent] : RAIL_IDLE}`}
+                      data-tip={g.label} data-tip-accent={g.accent}
+                      data-tip-desc={`${g.tools.length} tools — tap to expand`} data-tip-admin>
+                      <GroupIcon className="w-3.5 h-3.5" />
+                      {anyActive && <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400" />}
+                    </button>
+                    <AnimatePresence initial={false}>
+                      {isOpen && (
+                        <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }}
+                          transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+                          className="flex flex-col items-center gap-1 overflow-hidden">
+                          {g.tools.map((t) => railBtn(t.key, t.icon, g.accent, t.active, t.tip, t.desc, t.go, t.badge))}
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </React.Fragment>
+                );
+              })}
 
-          <div className="w-6 h-px bg-slate-700 my-0.5" />
-          {railBtn('tray', Plus, 'slate', trayOpen, trayOpen ? 'Close tools tray' : 'More admin tools',
-            'Users, sounds, price review & more — the expanding tool tray',
-            () => setTrayOpen((v) => !v))}
-          {trayOpen && (
-            <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }}
-              className="flex flex-col items-center gap-1 overflow-hidden">
-              {railBand('slate', 'More tools')}
-              {trayTools.map(renderRailBtn)}
+              <div className="w-6 h-px bg-slate-700 my-0.5" />
+              {railBtn('tray', Plus, 'slate', trayOpen, trayOpen ? 'Close tools tray' : 'More admin tools',
+                'Users, sounds, price review & more — the expanding tool tray',
+                () => setTrayOpen((v) => !v))}
+              <AnimatePresence initial={false}>
+              {trayOpen && (
+                <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }}
+                  className="flex flex-col items-center gap-1 overflow-hidden">
+                  {trayTools.map(renderRailBtn)}
+                </motion.div>
+              )}
+              </AnimatePresence>
+            </motion.div>
+          ) : (
+            <motion.div key="full" initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 28 }}
+              className="flex flex-col items-center gap-1">
+            {railGroups.map((g) => (
+              <React.Fragment key={g.label}>
+                {railBand(g.accent, g.label)}
+                {g.tools.map((t) => railBtn(t.key, t.icon, g.accent, t.active, t.tip, t.desc, t.go, t.badge))}
+              </React.Fragment>
+            ))}
+
+            <div className="w-6 h-px bg-slate-700 my-0.5" />
+            {railBtn('tray', Plus, 'slate', trayOpen, trayOpen ? 'Close tools tray' : 'More admin tools',
+              'Users, sounds, price review & more — the expanding tool tray',
+              () => setTrayOpen((v) => !v))}
+            {trayOpen && (
+              <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }}
+                className="flex flex-col items-center gap-1 overflow-hidden">
+                {railBand('slate', 'More tools')}
+                {trayTools.map(renderRailBtn)}
+              </motion.div>
+            )}
             </motion.div>
           )}
+          </AnimatePresence>
           </div>
           )}
         </div>

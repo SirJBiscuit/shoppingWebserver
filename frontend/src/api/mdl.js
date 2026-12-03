@@ -32,12 +32,22 @@ export const savePreference = async (key, value) => {
       key,
       value: String(value), // Convert to string for storage
     });
+    prefCache.set(key, { value: String(value), expires: Date.now() + PREF_TTL_MS });
     return response.data;
   } catch (error) {
     console.error('Error saving preference:', error);
     throw error;
   }
 };
+
+// Preference cache — every widget's settings/order/hidden hook fetches its
+// keys on mount, so each page switch used to fire a burst of identical GETs
+// (all widgets share the same order/hidden keys). A short TTL + in-flight
+// dedupe collapses the burst to one request per key per minute; consumers
+// already mirror to localStorage so a minute of staleness is harmless.
+const prefCache = new Map();   // key -> { value, expires }
+const prefInflight = new Map(); // key -> Promise
+const PREF_TTL_MS = 60 * 1000;
 
 /**
  * Get a specific user preference from MDL
@@ -46,13 +56,24 @@ export const savePreference = async (key, value) => {
  * @returns {Promise<string|null>} Preference value or null if not found
  */
 export const getPreference = async (key) => {
-  try {
-    const response = await mdlAPI.get(`/preferences/${key}`);
-    return response.data.value;
-  } catch (error) {
-    console.error('Error getting preference:', error);
-    return null;
-  }
+  const hit = prefCache.get(key);
+  if (hit && hit.expires > Date.now()) return hit.value;
+  if (prefInflight.has(key)) return prefInflight.get(key);
+  const req = (async () => {
+    try {
+      const response = await mdlAPI.get(`/preferences/${key}`);
+      const value = response.data.value;
+      prefCache.set(key, { value, expires: Date.now() + PREF_TTL_MS });
+      return value;
+    } catch (error) {
+      console.error('Error getting preference:', error);
+      return null;
+    } finally {
+      prefInflight.delete(key);
+    }
+  })();
+  prefInflight.set(key, req);
+  return req;
 };
 
 /**
