@@ -1004,6 +1004,15 @@ release note. No Devin/Windsurf attribution in commits, ever.
 - Impersonation true user-view: user object swapped on impersonate + restored on exit (was: token-only swap left admin UI visible); backend returns is_beta_tester
 - Page-switch perf: getPreference 60s TTL cache + in-flight dedupe (widget hooks shared keys fired 10+ dup GETs per navigation); savePreference writes through
 
+## LFN sticky-found + unit parity + admin flyer entry (e8ee894)
+- Sticky Mark Found: checking holds the item on the card in "Found!" state until Cycle (relabels Next, releases instead of skipping); swipe-left releases too; list-switch guard drops stale holds
+- Mobile: qty steppers bumped to 44px touch targets; aisle chip shares row with stepper
+- Unit parity: QuickUnitPicker on the LFN card (orange InfoChip -> anchored popover, same as list rows) wired to handleUnitChange — main card now matches full list-row control surface
+- aisleTotal fix: sums unchecked grab-these only (checked ones already counted in "In cart")
+- Aisle-total + heldItem moved before state initializers that read them (TDZ fix caught by lint)
+- Admin flyer entry — store_flyers had NO writer (weekly-ads endpoint always empty; no scraper exists). New endpoints: GET /stores/admin/flyers (all + item_count), GET/POST/DELETE /stores/:storeId/flyers (owner-or-admin create/delete, authed reads). POST sanitizes items[{name,price,category}] into scraped_data JSONB — consumed by /deals/weekly-ads AND trainingHarvest (flyer items feed MDL vocabulary)
+- StoresFloatPanel gains a Flyers tab: store picker + week-start/end + optional flyer/PDF URLs + textarea item lines ("Milk, 2.99" per line, price optional) + flyer list with item counts + ConfirmModal delete
+
 ## Still open / backlog
 - StoreManager unreachable for regular users (sidebar Manage Stores removed with admin consolidation — needs a new home: settings or store picker)
-- Weekly ad scraper; widget-system expansion; MDL products tab
+- Widget-system expansion; MDL products tab
