@@ -785,9 +785,14 @@ router.get('/admin/expectations', isAdmin, async (req, res) => {
 router.post('/admin/expectations', isAdmin, async (req, res) => {
   try {
     const prompt = String(req.body?.prompt || 'Did you expect something to happen here?').slice(0, 300);
+    // One-shot suggestions (inspector's "expected a feature here") carry an
+    // answer up front — store them pre-answered; detected prompts stay pending.
+    const answer = String(req.body?.answer || '').trim().slice(0, 500) || null;
     const r = await db.query(
-      `INSERT INTO admin_expectations (user_id, prompt, context) VALUES ($1, $2, $3) RETURNING *`,
-      [req.user.id, prompt, JSON.stringify(capPayload(req.body?.context))]
+      `INSERT INTO admin_expectations (user_id, prompt, context, answer, status, answered_at)
+       VALUES ($1, $2, $3, $4, $5, CASE WHEN $4 IS NULL THEN NULL ELSE NOW() END) RETURNING *`,
+      [req.user.id, prompt, JSON.stringify(capPayload(req.body?.context)),
+       answer, answer ? 'answered' : 'pending']
     );
     res.status(201).json(r.rows[0]);
   } catch (error) {

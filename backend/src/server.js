@@ -178,6 +178,7 @@ app.get('/api/health', (req, res) => {
 });
 
 app.use('/api/learning', require('./routes/learning'));
+app.use('/api/element-controls', require('./routes/elementControls'));
 app.use('/api/training', require('./routes/training'));
 require('./services/learningRollup').start();
 

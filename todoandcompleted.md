@@ -1033,3 +1033,10 @@ release note. No Devin/Windsurf attribution in commits, ever.
 - Admin endpoints: /learning/admin/digest (audience cards + hints), /goals CRUD+patch, /expectations post/patch, /progress?audience=admin|beta|all
 - LearningAnalytics panel: new AdminMDL view — audience split cards, hints, goals w/ progress + custom goals, expectation Q&A feed, audience-scoped digestable unlocks
 - AdminExpectationLayer (App.js): admin dead-click detector (3 clicks/2.5s on non-interactive = expectation prompt + in-page 'what did you expect?' card)
+
+## Element inspector controls + mark-found toggle fix
+- Migration 142: admin_disabled_elements (selector, label, reason, active flag, partial unique on active selector)
+- /api/element-controls: GET /disabled (all users), admin list/disable(idempotent upsert)/re-enable
+- DisabledElementGuard (App.js): greys out disabled selectors via data attr + injected CSS, MutationObserver re-tags after renders, click/pointerdown capture -> red shake + 'disabled by admin' toast; admins see grey but stay unblocked
+- BetaPinLayer inspector: slide-out controls drawer (Elements/Disabler/Expected tabs); Disabler manages registry + locate; Expected logs one-shot expectations to AdminMDL (POST now accepts answer)
+- LFN mark-found fix: onCheck now passes the item; Found! button toggles OFF (un-marks); release paths resync isChecked so it can't stay stuck toggled

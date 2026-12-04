@@ -504,8 +504,15 @@ const NextItemSuggestionContent = ({
     await savePriceValue(base + delta);
   };
 
-  // Mark-found — shared by the big button and the right-swipe gesture
+  // Mark-found — shared by the big button and the right-swipe gesture.
+  // While held, pressing again un-finds the item (parent toggles it back).
   const handleMarkFound = async () => {
+    if (isChecked) {
+      setIsChecked(false);
+      setHeldItem(null);
+      if (onCheck) onCheck(nextItem);
+      return;
+    }
     setIsChecked(true);
     playSound('check');
     const priceValue = parseFloat(quickPrice);
@@ -521,7 +528,7 @@ const NextItemSuggestionContent = ({
       }
     }
 
-    if (onCheck) onCheck();
+    if (onCheck) onCheck(nextItem);
     setHeldItem(nextItem); // stay on this item until the user cycles
   };
 
@@ -784,7 +791,8 @@ const NextItemSuggestionContent = ({
             setSwipeX(0);
             if (info.offset.x > 90) handleMarkFound();
             else if (info.offset.x < -90) {
-              if (heldItem) setHeldItem(null); // release the found item, don't skip ahead
+              // release the found item (resync check state), don't skip ahead
+              if (heldItem) { setHeldItem(null); setIsChecked(incomingItem?.is_checked || false); }
               else onCycle?.();
             }
           }}
@@ -1289,7 +1297,8 @@ const NextItemSuggestionContent = ({
                 whileTap={{ scale: 0.94, y: 2 }}
                 whileHover={{ scale: 1.04, y: -1 }}
                 onClick={() => {
-                  if (heldItem) { setHeldItem(null); return; } // release to the real next item
+                  // release to the real next item (resync check state)
+                  if (heldItem) { setHeldItem(null); setIsChecked(incomingItem?.is_checked || false); return; }
                   (onCycle ? onCycle : onSkip)?.(nextItem);
                 }}
                 className="flex items-center justify-center gap-2 px-5 py-2.5 bg-gradient-to-br from-orange-500 to-amber-600 hover:from-orange-400 hover:to-amber-500 text-white rounded-2xl border-2 border-b-4 border-orange-300/60 border-b-orange-800 font-semibold shadow-lg hover:shadow-xl transition-shadow min-h-[48px]"

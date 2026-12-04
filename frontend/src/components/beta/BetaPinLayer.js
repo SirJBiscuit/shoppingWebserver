@@ -22,7 +22,8 @@ import {
   LocateFixed, Copy, Flag, Bug, Lightbulb, AlertTriangle, HelpCircle, Star,
   Crosshair, Ghost, PanelRightClose, PanelRightOpen, PanelLeftClose, Pin, Archive,
   Search, SlidersHorizontal, ListChecks, StickyNote, MapPinned, Activity, Award, Brain, BookOpen,
-  Users, Store, Volume2, LayoutDashboard, GraduationCap, Tag, Server, Shield
+  Users, Store, Volume2, LayoutDashboard, GraduationCap, Tag, Server, Shield,
+  Ban, Send
 } from 'lucide-react';
 import MdlFloatPanel from '../admin/MdlFloatPanel';
 import LearningAnalyticsFloatPanel from '../admin/LearningAnalyticsFloatPanel';
@@ -333,6 +334,11 @@ const BetaPinLayer = () => {
   const [detailDrag, setDetailDrag] = useState({ dx: 0, dy: 0 }); // drag offset
   const [inspectMode, setInspectMode] = useState(false);  // admin: element inspector
   const [inspectData, setInspectData] = useState(null);   // {x,y,selector,label,rect}
+  const [inspectTab, setInspectTab] = useState('elements'); // elements|disable|expect
+  const [disabledEls, setDisabledEls] = useState([]);     // admin_disabled_elements rows
+  const [disableReason, setDisableReason] = useState('');
+  const [expectText, setExpectText] = useState('');
+  const [elemMsg, setElemMsg] = useState('');
   const [showGhosts, setShowGhosts] = useState(false);    // deleted-pin ghost markers
   const [stackHidden, setStackHidden] = useState(() =>    // hide beta controls
     localStorage.getItem('betaStackHidden') === '1');
@@ -702,6 +708,45 @@ const BetaPinLayer = () => {
     window.addEventListener('keydown', esc);
     return () => window.removeEventListener('keydown', esc);
   }, []);
+
+  // Inspector disabler — load/refresh the disabled-element registry while the
+  // inspector is open; the guard layer re-fetches on 'element-controls:refresh'.
+  const loadDisabledEls = useCallback(() => {
+    api.get('/element-controls/admin/list').then((r) => setDisabledEls(r.data?.elements || [])).catch(() => {});
+  }, []);
+  useEffect(() => { if (inspectMode && isAdmin) loadDisabledEls(); }, [inspectMode, isAdmin, loadDisabledEls]);
+
+  const flashElemMsg = (m) => { setElemMsg(m); setTimeout(() => setElemMsg(''), 2600); };
+  const selDisabled = (sel) => disabledEls.find((d) => d.active && d.selector === sel);
+  const disableElement = async () => {
+    if (!inspectData?.selector) return;
+    await api.post('/element-controls/admin/disable', {
+      selector: inspectData.selector, label: inspectData.label, reason: disableReason.trim() || null,
+    }).catch(() => {});
+    setDisableReason('');
+    loadDisabledEls();
+    window.dispatchEvent(new Event('element-controls:refresh'));
+    flashElemMsg('Element disabled for everyone');
+  };
+  const enableElement = async (id) => {
+    await api.patch(`/element-controls/admin/${id}`, { active: false }).catch(() => {});
+    loadDisabledEls();
+    window.dispatchEvent(new Event('element-controls:refresh'));
+  };
+  const sendExpectation = async () => {
+    const answer = expectText.trim();
+    if (!answer) return;
+    await api.post('/learning/admin/expectations', {
+      prompt: 'Expected a feature here',
+      context: {
+        source: 'inspector', path: window.location.pathname,
+        selector: inspectData?.selector || null, element: inspectData?.label || null,
+      },
+      answer,
+    }).catch(() => {});
+    setExpectText('');
+    flashElemMsg('Expectation logged to AdminMDL');
+  };
 
   useEffect(() => { localStorage.setItem('betaPinsVisible', showPins ? '1' : '0'); }, [showPins]);
 
@@ -2288,6 +2333,117 @@ const BetaPinLayer = () => {
               </div>
             </Popup>
           )}
+
+          {/* Slide-out inspector controls — Elements (read), Disabler (grey out
+              for everyone), Expected (log "a feature belongs here" to AdminMDL). */}
+          <motion.div
+            initial={{ x: 60, opacity: 0 }}
+            animate={{ x: 0, opacity: 1 }}
+            transition={{ type: 'spring', damping: 26, stiffness: 320 }}
+            className="fixed right-3 top-14 bottom-14 z-[330] w-[300px] flex flex-col bg-slate-900 border border-slate-700 rounded-xl shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-center gap-1.5 px-3 py-2 border-b border-slate-700 shrink-0">
+              <Crosshair className="w-4 h-4 text-cyan-400" />
+              <span className="text-xs font-bold text-slate-200 uppercase tracking-wider">Inspector</span>
+              <button onClick={() => { setInspectMode(false); setInspectData(null); setHoverRect(null); setHoverLabel(''); }}
+                className="ml-auto p-1 text-slate-500 hover:text-slate-300" title="Exit inspector"><X className="w-4 h-4" /></button>
+            </div>
+            <div className="flex gap-1 px-2 py-1.5 border-b border-slate-700/60 shrink-0">
+              {[['elements', 'Elements'], ['disable', 'Disabler'], ['expect', 'Expected']].map(([k, l]) => (
+                <button key={k} type="button" onClick={() => setInspectTab(k)}
+                  className={`flex-1 px-2 py-1 rounded-md text-[10px] font-bold ${inspectTab === k ? 'bg-cyan-500 text-slate-900' : 'bg-slate-800 text-slate-400 hover:text-slate-200'}`}>
+                  {l}
+                </button>
+              ))}
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto scrollbar-3d p-2.5 space-y-2">
+              {inspectTab === 'elements' && (
+                inspectData ? (
+                  <div className="space-y-1.5 text-[11px] text-slate-300">
+                    <div className="break-words">{inspectData.label}</div>
+                    {inspectData.selector && (
+                      <button onClick={() => copyText(inspectData.selector, 'Selector copied')}
+                        className="flex items-center gap-1 font-mono text-[10px] text-slate-500 hover:text-slate-300 w-full min-w-0 text-left">
+                        <Copy className="w-3 h-3 shrink-0" /><span className="truncate">{inspectData.selector}</span>
+                      </button>
+                    )}
+                    <div className="grid grid-cols-2 gap-1 text-slate-400">
+                      <span>size {inspectData.rect.w}×{inspectData.rect.h}px</span>
+                      <span>at {inspectData.rect.x}, {inspectData.rect.y}px</span>
+                    </div>
+                    {selDisabled(inspectData.selector) && (
+                      <div className="flex items-center gap-1 text-red-400 text-[10px] font-semibold"><Ban className="w-3 h-3" /> Currently disabled</div>
+                    )}
+                  </div>
+                ) : <div className="text-[11px] text-slate-500 py-4 text-center">Click any element to inspect it.<br />Hover highlights — click freezes the info.</div>
+              )}
+
+              {inspectTab === 'disable' && (<>
+                {inspectData?.selector ? (
+                  <div className="rounded-lg bg-slate-800/70 border border-slate-700 p-2 space-y-1.5">
+                    <div className="text-[10px] font-mono text-slate-400 truncate">{inspectData.selector}</div>
+                    <div className="text-[11px] text-slate-300 truncate">{inspectData.label}</div>
+                    {selDisabled(inspectData.selector) ? (
+                      <button type="button" onClick={() => enableElement(selDisabled(inspectData.selector).id)}
+                        className="w-full px-2 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold">
+                        Re-enable this element
+                      </button>
+                    ) : (<>
+                      <input value={disableReason} onChange={(e) => setDisableReason(e.target.value)}
+                        placeholder="Reason (shown to users, optional)"
+                        className="w-full px-2 py-1.5 text-[11px] rounded-lg bg-slate-800 border border-slate-600 text-slate-200 placeholder-slate-500" />
+                      <button type="button" onClick={disableElement}
+                        className="w-full px-2 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-[11px] font-semibold flex items-center justify-center gap-1.5">
+                        <Ban className="w-3.5 h-3.5" /> Disable for everyone
+                      </button>
+                    </>)}
+                  </div>
+                ) : <div className="text-[11px] text-slate-500 py-3 text-center">Click an element, then disable it here.</div>}
+                <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wide pt-1">
+                  Disabled now ({disabledEls.filter((d) => d.active).length})
+                </div>
+                {disabledEls.filter((d) => d.active).map((d) => (
+                  <div key={d.id} className="rounded-lg bg-slate-800/50 border border-slate-700/60 p-2 flex items-center gap-1.5">
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[11px] text-slate-200 truncate">{d.label || d.selector}</div>
+                      <div className="text-[9px] font-mono text-slate-500 truncate">{d.selector}</div>
+                      {d.reason && <div className="text-[10px] text-amber-400/80 truncate">{d.reason}</div>}
+                    </div>
+                    <button type="button" onClick={() => { try { document.querySelector(d.selector)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch { /* stale */ } }}
+                      className="p-1.5 text-slate-500 hover:text-cyan-300" title="Locate"><LocateFixed className="w-3.5 h-3.5" /></button>
+                    <button type="button" onClick={() => enableElement(d.id)}
+                      className="px-2 py-1 rounded-md bg-emerald-600/80 hover:bg-emerald-500 text-white text-[10px] font-bold">Enable</button>
+                  </div>
+                ))}
+                {!disabledEls.some((d) => d.active) && <div className="text-[10px] text-slate-500 text-center py-1">Nothing disabled.</div>}
+              </>)}
+
+              {inspectTab === 'expect' && (
+                <div className="space-y-2">
+                  <div className="text-[11px] text-slate-400">
+                    Log an expectation for this spot — it lands in AdminMDL → Expectations and feeds
+                    optimization suggestions.
+                  </div>
+                  <div className="rounded-lg bg-slate-800/70 border border-slate-700 px-2 py-1.5">
+                    <div className="text-[9px] font-bold text-slate-500 uppercase">Context</div>
+                    <div className="text-[10px] font-mono text-slate-400 truncate">
+                      {inspectData ? (inspectData.selector || inspectData.label) : `${window.location.pathname} (no element selected)`}
+                    </div>
+                  </div>
+                  <textarea value={expectText} onChange={(e) => setExpectText(e.target.value)}
+                    rows={3} placeholder="What feature do you expect here?"
+                    className="w-full px-2 py-1.5 text-[11px] rounded-lg bg-slate-800 border border-slate-600 text-slate-200 placeholder-slate-500 resize-none" />
+                  <button type="button" onClick={sendExpectation} disabled={!expectText.trim()}
+                    className="w-full px-2 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-semibold flex items-center justify-center gap-1.5 disabled:opacity-40">
+                    <Send className="w-3.5 h-3.5" /> Log expectation
+                  </button>
+                </div>
+              )}
+            </div>
+            {elemMsg && (
+              <div className="px-3 py-1.5 text-[10px] text-emerald-400 border-t border-slate-700/60 shrink-0">{elemMsg}</div>
+            )}
+          </motion.div>
         </>
       )}
 
