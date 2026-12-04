@@ -54,9 +54,12 @@ async function publishResult(topic, title, message, { tags = 'listzy', priority 
   try {
     const res = await fetch(`${NTFY_BASE}/${safe}`, {
       method: 'POST',
+      // HTTP headers are latin-1 — an emoji title (e.g. the test ping's
+      // 'Listzy test 🎉') makes undici throw before the request leaves,
+      // surfacing as a permanent 502. Strip non-latin1 from every header.
       headers: {
-        'Title': String(title || 'Listzy'),
-        'Tags': tags,
+        'Title': String(title || 'Listzy').replace(/[^\u0000-\u00ff]/g, '').slice(0, 200) || 'Listzy',
+        'Tags': String(tags).replace(/[^\u0000-\u00ff]/g, '').slice(0, 100),
         'Priority': String(priority),
         'Content-Type': 'text/plain; charset=utf-8',
       },
