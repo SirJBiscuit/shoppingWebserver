@@ -183,12 +183,13 @@ app.use('/api/zones', require('./routes/zones'));
 app.use('/api/training', require('./routes/training'));
 require('./services/learningRollup').start();
 
+// These must mount BEFORE the notFoundGuard catch-all — anything after it 404s.
+app.use('/api/errors', require('./routes/errors'));
+app.use('/api/backup', require('./routes/selfBackup'));
+
 // Unknown /api path — counts toward the scan ban (bots probing random
 // endpoints rack up failures fast; one legit typo won't).
 app.use('/api', ipGuard.notFoundGuard);
-
-app.use('/api/errors', require('./routes/errors'));
-app.use('/api/backup', require('./routes/selfBackup'));
 
 app.use((err, req, res, next) => {
   console.error('Error:', err);

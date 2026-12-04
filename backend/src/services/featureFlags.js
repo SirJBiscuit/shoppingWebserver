@@ -172,7 +172,7 @@ const featuresForUser = async (userId) => {
     [String(userId), userGroups(ctx)]
   ).catch(() => ({ rows: [] }))).rows;
   const byKey = new Map();
-  for (const o of ov.rows) {
+  for (const o of ov) {
     const list = byKey.get(o.feature_key) || [];
     list.push(o);
     byKey.set(o.feature_key, list);

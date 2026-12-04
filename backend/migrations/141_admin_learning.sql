@@ -10,12 +10,23 @@ CREATE INDEX IF NOT EXISTS idx_learning_events_role
   ON user_learning_events(actor_role, created_at);
 
 -- Backfill existing rows from the users table (best-effort; users deleted
--- later keep their recorded role).
-UPDATE user_learning_events e SET actor_role = CASE
-  WHEN u.is_admin THEN 'admin'
-  WHEN u.is_beta_tester THEN 'beta'
-  ELSE 'user' END
-FROM users u WHERE u.id = e.user_id;
+-- later keep their recorded role). Column-guarded: partially-migrated prod
+-- may not have is_beta_tester yet — a failed statement would abort this file
+-- and the tables below would never be created.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'is_beta_tester') THEN
+    UPDATE user_learning_events e SET actor_role = CASE
+      WHEN u.is_admin THEN 'admin'
+      WHEN u.is_beta_tester THEN 'beta'
+      ELSE 'user' END
+    FROM users u WHERE u.id = e.user_id;
+  ELSIF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'is_admin') THEN
+    UPDATE user_learning_events e SET actor_role = CASE
+      WHEN u.is_admin THEN 'admin' ELSE 'user' END
+    FROM users u WHERE u.id = e.user_id;
+  END IF;
+END $$;
 
 -- Admin goals/tasks — the system tracks what the admin is doing (events)
 -- vs what they said they'd do. Auto-seeded goals measure progress from
