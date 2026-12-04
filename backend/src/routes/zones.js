@@ -99,4 +99,89 @@ router.delete('/:id', async (req, res) => {
   }
 });
 
+// ==================== Layout variants (page-level snapshots) ====================
+
+const cleanSnapshot = (a) => (Array.isArray(a) ? a : [])
+  .map((s) => ({
+    selector: String(s?.selector || '').slice(0, 500),
+    dx: Math.max(-4000, Math.min(4000, Number(s?.dx) || 0)),
+    dy: Math.max(-4000, Math.min(4000, Number(s?.dy) || 0)),
+  }))
+  .filter((s) => s.selector && (s.dx || s.dy)).slice(0, 200);
+
+// NOTE: registered before '/:id' handlers? '/variants*' would shadow '/:id'
+// for PATCH/DELETE — so variants get their own /v/ prefix to stay unambiguous.
+router.get('/v/list', async (req, res) => {
+  try {
+    const r = await db.query(
+      `SELECT * FROM admin_layout_variants WHERE page_path = $1 ORDER BY favorite DESC, preview_count DESC, id`,
+      [String(req.query.page_path || '/').slice(0, 200)]
+    );
+    res.json({ variants: r.rows });
+  } catch (error) {
+    console.error('Variants fetch failed:', error);
+    res.status(500).json({ error: 'Failed to load variants' });
+  }
+});
+
+router.post('/v', async (req, res) => {
+  try {
+    const name = String(req.body?.name || 'Variant').trim().slice(0, 80) || 'Variant';
+    const r = await db.query(
+      `INSERT INTO admin_layout_variants (page_path, name, snapshot, zone_ids, created_by)
+       VALUES ($1,$2,$3,$4,$5) RETURNING *`,
+      [
+        String(req.body?.page_path || '/').slice(0, 200), name,
+        JSON.stringify(cleanSnapshot(req.body?.snapshot)),
+        JSON.stringify((Array.isArray(req.body?.zone_ids) ? req.body.zone_ids : []).map(Number).filter(Number.isFinite).slice(0, 60)),
+        req.user.id,
+      ]
+    );
+    res.status(201).json(r.rows[0]);
+  } catch (error) {
+    console.error('Variant create failed:', error);
+    res.status(500).json({ error: 'Failed to save variant' });
+  }
+});
+
+// PATCH /v/:id {name?, favorite?, previewedSeconds?} — previewedSeconds bumps
+// the engagement counters the digest scores variants by.
+router.patch('/v/:id', async (req, res) => {
+  try {
+    const cur = (await db.query('SELECT * FROM admin_layout_variants WHERE id = $1', [req.params.id])).rows[0];
+    if (!cur) return res.status(404).json({ error: 'Variant not found' });
+    const b = req.body || {};
+    const secs = Math.max(0, Math.min(86400, Number(b.previewedSeconds) || 0));
+    const r = await db.query(
+      `UPDATE admin_layout_variants SET
+         name = $2, favorite = $3,
+         preview_count = preview_count + $4,
+         preview_seconds = preview_seconds + $5,
+         last_previewed_at = CASE WHEN $4 > 0 THEN NOW() ELSE last_previewed_at END
+       WHERE id = $1 RETURNING *`,
+      [
+        req.params.id,
+        b.name !== undefined ? String(b.name).trim().slice(0, 80) || cur.name : cur.name,
+        b.favorite !== undefined ? b.favorite === true : cur.favorite,
+        secs > 0 ? 1 : 0,
+        secs,
+      ]
+    );
+    res.json(r.rows[0]);
+  } catch (error) {
+    console.error('Variant update failed:', error);
+    res.status(500).json({ error: 'Failed to update variant' });
+  }
+});
+
+router.delete('/v/:id', async (req, res) => {
+  try {
+    await db.query('DELETE FROM admin_layout_variants WHERE id = $1', [req.params.id]);
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Variant delete failed:', error);
+    res.status(500).json({ error: 'Failed to delete variant' });
+  }
+});
+
 module.exports = router;

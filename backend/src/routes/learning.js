@@ -616,7 +616,7 @@ router.get('/admin/progress', isAdmin, async (req, res) => {
 router.get('/admin/digest', isAdmin, async (req, res) => {
   try {
     const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 365);
-    const [aud, topAdmin, topBeta, repeats] = await Promise.all([
+    const [aud, topAdmin, topBeta, repeats, variants] = await Promise.all([
       db.query(
         `SELECT CASE WHEN u.is_admin THEN 'admin' WHEN u.is_beta_tester THEN 'beta' ELSE 'user' END AS role,
                 COUNT(*)::int AS events_30d,
@@ -646,6 +646,13 @@ router.get('/admin/digest', isAdmin, async (req, res) => {
          WHERE e.kind = 'widget.move' AND e.created_at >= NOW() - INTERVAL '30 days'
          GROUP BY 1 HAVING COUNT(*) >= 3 ORDER BY n DESC LIMIT 5`
       ),
+      // layout-variant engagement — pick of the litter (tolerant: table may
+      // not exist yet on partially-migrated prod)
+      db.query(
+        `SELECT name, page_path, favorite, preview_count, preview_seconds
+         FROM admin_layout_variants
+         ORDER BY favorite DESC, (preview_seconds + preview_count * 10) DESC LIMIT 3`
+      ).catch(() => ({ rows: [] })),
     ]);
 
     const audiences = Object.fromEntries(['admin', 'beta', 'user'].map((r) => {
@@ -676,6 +683,14 @@ router.get('/admin/digest', isAdmin, async (req, res) => {
         detail: 'Repeated repositioning usually means the default placement is wrong — consider locking it or making your layout a preset.',
       });
     });
+    const bestVariant = variants.rows[0];
+    if (bestVariant && variants.rows.length > 1) {
+      hints.push({
+        level: 'suggest', id: 'layout-winner',
+        title: `Learning pick: layout "${bestVariant.name}"${bestVariant.favorite ? ' (your favorite)' : ''}`,
+        detail: `Scored highest on ${bestVariant.page_path} — ${bestVariant.preview_count} previews · ${bestVariant.preview_seconds}s viewed. Favoriting a variant trains the recommendation.`,
+      });
+    }
     if (audiences.user.users > 0 && audiences.admin.events30d > 0) {
       hints.push({
         level: 'info', id: 'user-coverage',

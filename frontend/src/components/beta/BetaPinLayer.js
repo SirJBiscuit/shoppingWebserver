@@ -13,6 +13,7 @@ import { Popup, Portal, Connector, ScrollStrip, useCornerStack, useCornerOffset,
 import BtcsFloatPanel from '../admin/BtcsFloatPanel';
 import BetaOnboarding, { betaOnboardingKey } from './BetaOnboarding';
 import { pinDisplayPos, usePinLayerTick, selectorFor, describeElement } from '../../utils/pinLayer';
+import { useZonesActive, setZonesActive } from '../../utils/zoneLayer';
 import { useViewerDock } from '../../hooks/useViewerDock';
 import { trackClick } from '../../services/learning';
 import {
@@ -20,7 +21,7 @@ import {
   Check, Clock, Trash2, Layers, ExternalLink,
   BarChart3, ThumbsUp, ThumbsDown, Lock, Pencil, Move, Download, RotateCcw,
   LocateFixed, Copy, Flag, Bug, Lightbulb, AlertTriangle, HelpCircle, Star,
-  Crosshair, Ghost, PanelRightClose, PanelRightOpen, PanelLeftClose, Pin, Archive,
+  Crosshair, Ghost, PanelRightClose, PanelRightOpen, PanelLeftClose, Pin, Archive, Frame,
   Search, SlidersHorizontal, ListChecks, StickyNote, MapPinned, Activity, Award, Brain, BookOpen,
   Users, Store, Volume2, LayoutDashboard, GraduationCap, Tag, Server, Shield,
   Ban, Send
@@ -334,6 +335,7 @@ const BetaPinLayer = () => {
   const [detailDrag, setDetailDrag] = useState({ dx: 0, dy: 0 }); // drag offset
   const [inspectMode, setInspectMode] = useState(false);  // admin: element inspector
   const [inspectData, setInspectData] = useState(null);   // {x,y,selector,label,rect}
+  const zonesActive = useZonesActive();                   // layout-lab overlay flag
   const [inspectTab, setInspectTab] = useState('elements'); // elements|disable|expect
   const [disabledEls, setDisabledEls] = useState([]);     // admin_disabled_elements rows
   const [disableReason, setDisableReason] = useState('');
@@ -894,6 +896,9 @@ const BetaPinLayer = () => {
       { key: 'inspect', icon: Crosshair, active: inspectMode, tip: 'Inspect elements',
         desc: 'Hover highlights, click for position info — no pin dropped',
         go: () => { setInspectMode((v) => !v); setInspectData(null); } },
+      { key: 'zones', icon: Frame, active: zonesActive, tip: 'Layout zones',
+        desc: 'Draw layout zones, move elements live, compare variants',
+        go: () => setZonesActive(!zonesActive) },
       { key: 'ghosts', icon: Ghost, active: showGhosts, tip: 'Ghost pins',
         desc: 'Show where deleted pins were', go: () => setShowGhosts((v) => !v) },
       { key: 'viewer', icon: MessageSquare, active: panelOpen, tip: 'Admin viewer',

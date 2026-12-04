@@ -1040,3 +1040,10 @@ release note. No Devin/Windsurf attribution in commits, ever.
 - DisabledElementGuard (App.js): greys out disabled selectors via data attr + injected CSS, MutationObserver re-tags after renders, click/pointerdown capture -> red shake + 'disabled by admin' toast; admins see grey but stay unblocked
 - BetaPinLayer inspector: slide-out controls drawer (Elements/Disabler/Expected tabs); Disabler manages registry + locate; Expected logs one-shot expectations to AdminMDL (POST now accepts answer)
 - LFN mark-found fix: onCheck now passes the item; Found! button toggles OFF (un-marks); release paths resync isChecked so it can't stay stuck toggled
+
+## Admin layout zones + variants (layout lab)
+- Migration 143: admin_layout_zones (viewport-fraction rect, color, notes, captured selectors, shift, apply_layout, sort)
+- Migration 144: admin_layout_variants (page-level shift snapshots, favorite, preview_count/seconds)
+- /api/zones CRUD + /v/* variant endpoints (admin-only router)
+- AdminZoneLayer: draw zones by dragging (pointer events = touch ok), move/resize/overlap, colors+notes editor, LIVE apply-layout zones translate captured elements; Variants tab = save snapshot, live preview toggle, favorite star, learning pick banner
+- Rail: Frame 'Layout zones' tool; all zone/variant actions tracked as learning events; digest gains 'Learning pick' variant hint (tolerant of missing table)
