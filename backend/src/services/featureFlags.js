@@ -18,6 +18,25 @@
 
 const db = require('../database/db');
 
+// Column introspection — prod DBs can be partially migrated (a newer column
+// missing on an older schema). A missing-column SELECT 500s /api/features/
+// flags, and every requireFeature-gated route then denies (the sounds 403
+// cascade). Select only columns that exist; missing props fall through to
+// evaluate()'s defaults. Cached per process — columns change only at boot.
+const tableCols = (() => {
+  const cache = new Map();
+  return async (table, wanted) => {
+    if (!cache.has(table)) {
+      const { rows } = await db.query(
+        'SELECT column_name FROM information_schema.columns WHERE table_name = $1', [table]
+      );
+      cache.set(table, new Set(rows.map((r) => r.column_name)));
+    }
+    const cols = cache.get(table);
+    return wanted.filter((c) => cols.has(c));
+  };
+})();
+
 const STATES = ['disabled', 'admin_testing', 'beta', 'live', 'premium', 'deprecated'];
 const GROUPS = ['admins', 'beta_testers', 'premium_users', 'free_users', 'guests'];
 
@@ -34,8 +53,10 @@ const STATE_META = {
 
 /** Load the user context used by every access check. */
 const userCtx = async (userId) => {
+  const cols = await tableCols('users',
+    ['id', 'subscription_tier', 'is_guest', 'is_beta_tester', 'is_admin']);
   const { rows } = await db.query(
-    'SELECT id, subscription_tier, is_guest, is_beta_tester, is_admin FROM users WHERE id = $1',
+    `SELECT ${cols.join(', ')} FROM users WHERE id = $1`,
     [userId]
   );
   const u = rows[0];
@@ -133,11 +154,16 @@ const canAccess = async (userId, featureKey) => {
 const featuresForUser = async (userId) => {
   const ctx = await userCtx(userId);
   if (!ctx) return { features: [], ctx: null };
+  const flagCols = await tableCols('feature_flags', [
+    'feature_key', 'feature_name', 'description', 'category', 'min_tier', 'state',
+    'is_premium', 'premium_config', 'wiki_key', 'is_enabled', 'is_limbo',
+    'hide_from_beta', 'admin_only', 'beta_default', 'icon', 'display_order',
+  ]);
+  if (!flagCols.includes('feature_key')) return { features: [], ctx };
+  const orderCols = ['category', 'display_order', 'feature_name'].filter((c) => flagCols.includes(c));
   const flags = (await db.query(
-    `SELECT feature_key, feature_name, description, category, min_tier, state,
-            is_premium, premium_config, wiki_key, is_enabled, is_limbo,
-            hide_from_beta, admin_only, beta_default, icon, display_order
-       FROM feature_flags ORDER BY category, display_order, feature_name`
+    `SELECT ${flagCols.join(', ')} FROM feature_flags` +
+    (orderCols.length ? ` ORDER BY ${orderCols.join(', ')}` : '')
   )).rows;
   const ov = (await db.query(
     `SELECT feature_key, target_type, target, effect FROM feature_flag_overrides
