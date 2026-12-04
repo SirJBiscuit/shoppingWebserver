@@ -130,4 +130,106 @@ async function scrapeFlyerUrl(url) {
   };
 }
 
-module.exports = { scrapeFlyerUrl };
+// ---------------------------------------------------------------------------
+// Discovery — find a store's weekly-ad URL automatically.
+// ---------------------------------------------------------------------------
+
+// Known-chain weekly-ad pages, keyed on a substring of the store's
+// chain/name (lowercase, longest match wins). Best-effort — many pages
+// are JS-rendered; discovery only "finds" an ad when scrapeFlyerUrl
+// extracts at least MIN_ITEMS.
+const CHAIN_AD_URLS = {
+  'walmart': 'https://www.walmart.com/weeklyad',
+  'kroger': 'https://www.kroger.com/weeklyad',
+  'ralphs': 'https://www.ralphs.com/weeklyad',
+  'fred meyer': 'https://www.fredmeyer.com/weeklyad',
+  'king soopers': 'https://www.kingsoopers.com/weeklyad',
+  'publix': 'https://www.publix.com/savings/weekly-ad',
+  'aldi': 'https://www.aldi.us/en/weekly-specials/',
+  'target': 'https://weeklyad.target.com/',
+  'meijer': 'https://mperks.meijer.com/weeklyad/',
+  'safeway': 'https://www.safeway.com/foru/weeklyad.html',
+  'albertsons': 'https://local.albertsons.com/weeklyad',
+  'heb': 'https://www.heb.com/weekly-ad',
+  'h-e-b': 'https://www.heb.com/weekly-ad',
+  'food lion': 'https://www.foodlion.com/weekly-specials/',
+  'shoprite': 'https://www.shoprite.com/weekly-circular',
+  'wegmans': 'https://www.wegmans.com/weekly-ad',
+  'whole foods': 'https://www.wholefoodsmarket.com/sales-flyer',
+  'trader joe': 'https://www.traderjoes.com/fearless-flyer',
+  'cvs': 'https://www.cvs.com/weeklyad',
+  'walgreens': 'https://www.walgreens.com/offers/weeklyad',
+  'rite aid': 'https://www.riteaid.com/weeklyad',
+  'dollar general': 'https://www.dollargeneral.com/weekly-ad',
+  'giant': 'https://giantfood.com/savings/weekly-ad',
+  'stop & shop': 'https://stopandshop.com/savings/weekly-ad',
+  'piggly wiggly': 'https://www.pigglywiggly.com/weekly-ad',
+};
+
+const AD_LINK_HINT = /weekly[\s-]*(?:ad|special|flyer|circular)|flyer|circular|weeklyad|sale[s]?-flyer|\bdeals?\b|\bsavings?\b/i;
+const MIN_ITEMS = 3;
+
+const slugify = (s) => String(s || '').toLowerCase().replace(/&/g, 'and')
+  .replace(/[^a-z0-9]+/g, '').trim(); // "Stop & Shop" -> "stopandshop"
+
+const chainKey = (store) => {
+  const hay = `${store.chain || store.store_chain || ''} ${store.name || store.store_name || ''}`.toLowerCase();
+  // longest key that appears in chain/name wins (e.g. "fred meyer" > "meyer")
+  return Object.keys(CHAIN_AD_URLS).sort((a, b) => b.length - a.length)
+    .find((k) => hay.includes(k));
+};
+
+// Pull ad-ish links off a homepage: hrefs + link text hinting at the flyer.
+const homepageAdLinks = async (homepageUrl) => {
+  try {
+    const response = await axios.get(homepageUrl, FETCH_OPTS);
+    const $ = cheerio.load(response.data);
+    const links = new Set();
+    $('a[href]').each((_, el) => {
+      const href = $(el).attr('href');
+      const text = $(el).text();
+      if (!href) return;
+      if (AD_LINK_HINT.test(href) || AD_LINK_HINT.test(text)) {
+        try { links.add(new URL(href, homepageUrl).toString()); } catch { /* bad href */ }
+      }
+    });
+    return Array.from(links).slice(0, 5);
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * Discover a store's weekly-ad page: try the known-chain URL, then
+ * ad-ish links found on the store's homepage, then common ad paths.
+ * Returns the first URL whose scrape yields >= MIN_ITEMS candidates.
+ * @param {{name?, store_name?, chain?, store_chain?}} store
+ * @returns {Promise<{url, items, count, source}|null>}
+ */
+async function discoverFlyerUrl(store) {
+  const key = chainKey(store);
+  const candidates = new Set();
+  if (key) candidates.add(CHAIN_AD_URLS[key]);
+
+  const slug = slugify(store.chain || store.store_chain || store.name || store.store_name);
+  if (slug) {
+    const home = `https://www.${slug}.com`;
+    // ad-ish links straight off the homepage (e.g. nav "Weekly Ad")
+    (await homepageAdLinks(home)).forEach((l) => { candidates.add(l); });
+    // blind path guesses as the last resort
+    ['/weekly-ad', '/weeklyad', '/weekly-specials', '/flyer', '/circular', '/deals']
+      .forEach((p) => { candidates.add(home + p); });
+  }
+
+  for (const url of Array.from(candidates).slice(0, 8)) {
+    try {
+      const r = await scrapeFlyerUrl(url);
+      if (r.count >= MIN_ITEMS) {
+        return { url, items: r.items, count: r.count, source: r.source };
+      }
+    } catch { /* unreachable page — try next */ }
+  }
+  return null;
+}
+
+module.exports = { scrapeFlyerUrl, discoverFlyerUrl };

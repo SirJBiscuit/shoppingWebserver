@@ -3,7 +3,7 @@ const db = require('../database/db');
 const { authenticateToken, isAdmin } = require('../middleware/auth');
 const { requireFeature } = require('../middleware/featureAccess');
 const { normName, learnTerm, resolveStore } = require('../services/mdlTerms');
-const { scrapeFlyerUrl } = require('../utils/flyerScraper');
+const { scrapeFlyerUrl, discoverFlyerUrl } = require('../utils/flyerScraper');
 
 const router = express.Router();
 
@@ -82,6 +82,111 @@ router.post('/admin/flyers/scrape', isAdmin, async (req, res) => {
   } catch (error) {
     console.error('Error scraping flyer:', error.message);
     res.status(502).json({ error: `Scrape failed: ${error.message}` });
+  }
+});
+
+// Admin: auto-discover weekly ads. Probes each store's known-chain ad
+// page / homepage ad links / common ad paths; whatever yields items is
+// queued in store_flyer_candidates for review (nothing auto-publishes).
+// Pass { storeId } to probe a single store; otherwise sweeps all stores.
+router.post('/admin/flyers/discover', isAdmin, async (req, res) => {
+  try {
+    const { storeId } = req.body || {};
+    const stores = await db.query(
+      `SELECT id, name, store_name, chain, store_chain FROM store_locations
+       WHERE ($1::int IS NULL OR id = $1)
+         AND NOT EXISTS (SELECT 1 FROM store_flyer_candidates c
+                         WHERE c.store_id = store_locations.id AND c.status = 'pending')
+         AND NOT EXISTS (SELECT 1 FROM store_flyers f
+                         WHERE f.store_id = store_locations.id
+                           AND f.week_end >= CURRENT_DATE)
+       ORDER BY id LIMIT 50`,
+      [storeId || null]
+    );
+
+    const results = [];
+    for (const s of stores.rows) {
+      try {
+        const found = await discoverFlyerUrl(s);
+        if (found) {
+          const ins = await db.query(
+            `INSERT INTO store_flyer_candidates
+               (store_id, flyer_url, items, item_count, source, discovered_url)
+             VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+            [s.id, found.url, JSON.stringify(found.items), found.count, found.source, found.url]
+          );
+          results.push({ store_id: s.id, store: s.name || s.store_name, status: 'found', items: found.count, url: found.url, candidate_id: ins.rows[0].id });
+        } else {
+          results.push({ store_id: s.id, store: s.name || s.store_name, status: 'not_found' });
+        }
+      } catch (e) {
+        results.push({ store_id: s.id, store: s.name || s.store_name, status: 'error', error: e.message });
+      }
+    }
+    res.json({ checked: stores.rows.length, found: results.filter((r) => r.status === 'found').length, results });
+  } catch (error) {
+    console.error('Error discovering flyers:', error);
+    res.status(500).json({ error: 'Discovery failed' });
+  }
+});
+
+// Admin: the review queue — discovered flyers awaiting approval.
+router.get('/admin/flyers/candidates', isAdmin, async (req, res) => {
+  try {
+    const status = ['pending', 'approved', 'rejected'].includes(req.query.status) ? req.query.status : 'pending';
+    const result = await db.query(
+      `SELECT c.*, sl.name AS store_name, sl.chain FROM store_flyer_candidates c
+       JOIN store_locations sl ON sl.id = c.store_id
+       WHERE c.status = $1 ORDER BY c.discovered_at DESC LIMIT 100`, [status]
+    );
+    res.json({ candidates: result.rows });
+  } catch (error) {
+    console.error('Error fetching flyer candidates:', error);
+    res.status(500).json({ error: 'Failed to fetch candidates' });
+  }
+});
+
+// Admin: approve a candidate — promotes it into store_flyers (live data).
+// Week defaults to the current Sun–Sat window when not specified.
+router.post('/admin/flyers/candidates/:id/approve', isAdmin, async (req, res) => {
+  try {
+    const cand = await db.query('SELECT * FROM store_flyer_candidates WHERE id = $1', [req.params.id]);
+    if (!cand.rows[0]) return res.status(404).json({ error: 'Candidate not found' });
+    if (cand.rows[0].status !== 'pending') return res.status(400).json({ error: `Already ${cand.rows[0].status}` });
+    const c = cand.rows[0];
+
+    const now = new Date();
+    const sunday = new Date(now); sunday.setDate(now.getDate() - now.getDay());
+    const saturday = new Date(sunday); saturday.setDate(sunday.getDate() + 6);
+    const ws = req.body.week_start || sunday.toISOString().slice(0, 10);
+    const we = req.body.week_end || saturday.toISOString().slice(0, 10);
+
+    const ins = await db.query(
+      `INSERT INTO store_flyers (store_id, week_start, week_end, flyer_url, pdf_url, scraped_data)
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+      [c.store_id, ws, we, c.flyer_url || c.discovered_url, c.pdf_url, c.items]
+    );
+    await db.query(
+      `UPDATE store_flyer_candidates SET status = 'approved', reviewed_at = NOW() WHERE id = $1`, [req.params.id]
+    );
+    res.status(201).json(ins.rows[0]);
+  } catch (error) {
+    console.error('Error approving candidate:', error);
+    res.status(500).json({ error: 'Failed to approve candidate' });
+  }
+});
+
+router.post('/admin/flyers/candidates/:id/reject', isAdmin, async (req, res) => {
+  try {
+    const r = await db.query(
+      `UPDATE store_flyer_candidates SET status = 'rejected', reviewed_at = NOW()
+       WHERE id = $1 AND status = 'pending' RETURNING id`, [req.params.id]
+    );
+    if (!r.rows[0]) return res.status(404).json({ error: 'Candidate not found or already reviewed' });
+    res.json({ message: 'Rejected' });
+  } catch (error) {
+    console.error('Error rejecting candidate:', error);
+    res.status(500).json({ error: 'Failed to reject candidate' });
   }
 });
 
