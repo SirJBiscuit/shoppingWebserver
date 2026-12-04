@@ -239,14 +239,27 @@ router.put('/preferences', async (req, res) => {
   }
 });
 
-// GET /api/deals/weekly-ads — this week's ad flyers for the user's region
+// GET /api/deals/weekly-ads — this week's ad flyers for the user's region.
+// item_count + data_quality let the widget gate thin/malformed ads without
+// trusting scraped_data blindly; scraped_data itself ships so the widget
+// can render the real ad (name/price rows) for the user's store.
 router.get('/weekly-ads', async (req, res) => {
   try {
     const prefs = await dealPrefs(req.user.userId || req.user.id);
     const result = await db.query(
       `SELECT f.*, sl.name AS store_name, sl.city, sl.state, sl.chain,
               (SELECT COUNT(*) FROM store_deals sd
-               WHERE sd.store_id = sl.id AND sd.valid_until > NOW())::int AS live_deals
+               WHERE sd.store_id = sl.id AND sd.valid_until > NOW())::int AS live_deals,
+              CASE WHEN f.scraped_data IS NULL THEN 0
+                   WHEN jsonb_typeof(f.scraped_data) = 'array' THEN jsonb_array_length(f.scraped_data)
+                   WHEN f.scraped_data ? 'items' AND jsonb_typeof(f.scraped_data->'items') = 'array'
+                     THEN jsonb_array_length(f.scraped_data->'items')
+                   ELSE 0 END AS item_count,
+              CASE WHEN f.scraped_data IS NULL THEN 'empty'
+                   WHEN jsonb_typeof(f.scraped_data) NOT IN ('array','object') THEN 'malformed'
+                   WHEN jsonb_typeof(f.scraped_data) = 'array' AND jsonb_array_length(f.scraped_data) = 0 THEN 'empty'
+                   WHEN jsonb_typeof(f.scraped_data) = 'object' AND NOT (f.scraped_data ? 'items') THEN 'malformed'
+                   ELSE 'ok' END AS data_quality
        FROM store_flyers f JOIN store_locations sl ON sl.id = f.store_id
        WHERE f.week_start <= CURRENT_DATE AND f.week_end >= CURRENT_DATE
          AND ($1::text IS NULL OR sl.state = $1)

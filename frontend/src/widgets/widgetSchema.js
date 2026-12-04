@@ -53,6 +53,9 @@ export const WIDGETS = [
       { key: 'city', label: 'Your city', type: 'text', default: '' },
       { key: 'maxDeals', label: 'Max deals shown', type: 'number', default: 12, min: 4, max: 50 },
       { key: 'showAds', label: 'Show weekly ads', type: 'toggle', default: true },
+      { key: 'minItems', label: 'Min ad items to display', type: 'number', default: 3, min: 1, max: 50 },
+      { key: 'autoExpandAd', label: 'Auto-open my store\'s ad', type: 'toggle', default: true },
+      { key: 'adSearch', label: 'Search box inside ad', type: 'toggle', default: true },
     ],
   },
   {

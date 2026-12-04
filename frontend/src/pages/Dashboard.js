@@ -1417,6 +1417,39 @@ const Dashboard = () => {
     }
   };
 
+  // Quick-add from the Deals widget's weekly-ad rows — name+price from the
+  // ad, same optimistic-add + debounced-reload pattern as handleAddItem.
+  const handleQuickAddAdItem = async ({ name, price, category }) => {
+    if (!activeList?.id || !name) return;
+    try {
+      const response = await shoppingAPI.addItem(activeList.id, {
+        itemName: name,
+        quantity: 1,
+        unit: '',
+        price: price != null ? parseFloat(price) : 0,
+        category: category || '',
+      });
+      setItems((prev) => [...prev, response.data]);
+      trackItem({
+        itemName: name,
+        price: price ?? null,
+        quantity: 1,
+        store: activeList.store_name || null,
+        listId: activeList.id,
+        source: 'weekly-ad',
+      });
+      if (window.itemAddDebounceTimer) clearTimeout(window.itemAddDebounceTimer);
+      window.itemAddDebounceTimer = setTimeout(async () => {
+        await loadListItems(activeList.id);
+        await loadSuggestions();
+      }, 1000);
+      notifySuccess(`${name} added from the weekly ad`, 'Ad Item Added');
+    } catch (error) {
+      console.error('Error adding ad item:', error);
+      notifyError('Failed to add ad item.', 'Error');
+    }
+  };
+
   const addTemplateItems = async (templateItems) => {
     if (!activeList) {
       info('Creating a new shopping list...');
@@ -1805,6 +1838,8 @@ const Dashboard = () => {
   const totalCost = items.reduce((sum, item) => sum + ((item?.price || 0) * (item?.quantity || 0)), 0);
   const checkedTotal = items.reduce((sum, item) => sum + (item?.is_checked ? (item?.price || 0) * (item?.quantity || 0) : 0), 0);
   const checkedCount = items.filter(item => item?.is_checked).length;
+  // Names the Deals widget dims in the weekly ad (already on the list).
+  const listItemNames = useMemo(() => items.map((i) => i?.item_name).filter(Boolean), [items]);
 
   if (loading) {
     return (
@@ -1939,7 +1974,13 @@ const Dashboard = () => {
       case 'world-time':
         return <WorldTimeWidget />;
       case 'deals':
-        return <DealsWidget />;
+        return (
+          <DealsWidget
+            listStoreName={activeList?.store_name}
+            listItemNames={listItemNames}
+            onQuickAdd={handleQuickAddAdItem}
+          />
+        );
       case 'add-items':
         return (
               <div className="mb-6 p-6 rounded-xl bg-gradient-to-br from-primary-50 to-blue-50 dark:from-primary-900/20 dark:to-blue-900/20 border-2 border-primary-300 dark:border-primary-600 shadow-lg">

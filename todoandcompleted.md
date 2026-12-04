@@ -1013,6 +1013,16 @@ release note. No Devin/Windsurf attribution in commits, ever.
 - Admin flyer entry — store_flyers had NO writer (weekly-ads endpoint always empty; no scraper exists). New endpoints: GET /stores/admin/flyers (all + item_count), GET/POST/DELETE /stores/:storeId/flyers (owner-or-admin create/delete, authed reads). POST sanitizes items[{name,price,category}] into scraped_data JSONB — consumed by /deals/weekly-ads AND trainingHarvest (flyer items feed MDL vocabulary)
 - StoresFloatPanel gains a Flyers tab: store picker + week-start/end + optional flyer/PDF URLs + textarea item lines ("Milk, 2.99" per line, price optional) + flyer list with item counts + ConfirmModal delete
 
+## Weekly-ad discovery + deals widget overhaul (TBD)
+- Auto-discover: discoverFlyerUrl() — 24-chain known-URL map, homepage ad-link probe, blind path guesses; POST /stores/admin/flyers/discover sweeps stores (skips pending/current), queues into store_flyer_candidates (migration 140)
+- Approve/reject review queue: GET /admin/flyers/candidates + approve (promotes to store_flyers, current Sun-Sat week) / reject; Flyers tab shows pending cards with item previews
+- Scrape run button: POST /admin/flyers/scrape pulls candidates off a URL into the manual form; flyerScraper.js does JSON-LD then text-line extraction ($x.xx, 2/$5 per-unit, '- $11.99 each', boilerplate filter)
+- Flyers tab stats chips (flyers/items/stores) + data summary
+- /deals/weekly-ads now returns item_count + data_quality (ok/empty/malformed) per flyer + ships scraped_data
+- DealsWidget: auto-shows the shopping list's store ad (fuzzy store_name match — shopping_lists has no store_id), week date range header, real item rows with prices + quick-add into the list, ad search box, thin-data gate (minItems setting), "partial"/quality warnings, (on list) dimming, other-region ads moved below; admin/beta diagnostic line (flyer id, item counts, quality, live deals); deal.ad_add tracking
+- New deals settings: minItems, autoExpandAd, adSearch
+- Dashboard handleQuickAddAdItem: optimistic add + debounced reload + trackItem(source 'weekly-ad')
+
 ## Still open / backlog
 - StoreManager unreachable for regular users (sidebar Manage Stores removed with admin consolidation — needs a new home: settings or store picker)
 - Widget-system expansion; MDL products tab
