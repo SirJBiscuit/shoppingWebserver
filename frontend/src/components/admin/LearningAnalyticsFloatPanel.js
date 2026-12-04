@@ -1,12 +1,13 @@
 import { useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Minus, BarChart3, Users, ShieldCheck, Settings2, Sparkles, GraduationCap, BookOpen } from 'lucide-react';
+import { X, Minus, BarChart3, Users, ShieldCheck, Settings2, Sparkles, GraduationCap, BookOpen, Brain } from 'lucide-react';
 import PanelSwitcher from './PanelSwitcher';
 import { Portal } from '../../utils/autoPlacement';
 import LearningAnalyticsPanel from './LearningAnalyticsPanel';
 
 const VIEWS = [
   { id: 'digest', label: 'Digest', Icon: Sparkles },
+  { id: 'adminmdl', label: 'AdminMDL', Icon: Brain },
   { id: 'guide', label: 'Guide', Icon: BookOpen },
   { id: 'analytics', label: 'Analytics', Icon: BarChart3 },
   { id: 'users', label: 'Users', Icon: Users },

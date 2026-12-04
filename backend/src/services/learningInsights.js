@@ -141,19 +141,26 @@ const PURPOSES = [
 
 // Progress per purpose — pct, status (collecting|warming|ready), usersReady,
 // eventsSoFar, plus the admin-enabled flag stored in learning_settings.unlocks.
-const purposeProgress = async (days = 30) => {
+// audience: 'all' | 'admin' | 'beta' — scoped via a users join (works on
+// schemas that predate the actor_role column).
+const purposeProgress = async (days = 30, audience = 'all') => {
+  const roleCond = audience === 'admin' ? 'AND u.is_admin'
+                 : audience === 'beta' ? 'AND u.is_beta_tester'
+                 : '';
   const [kindAgg, perUser, betaUsers, perUserKind, settings] = await Promise.all([
     db.query(
-      `SELECT kind, COUNT(*)::int AS events, COUNT(DISTINCT user_id)::int AS users
-       FROM user_learning_events WHERE created_at >= NOW() - ($1::int * INTERVAL '1 day')
-       GROUP BY kind`,
+      `SELECT e.kind, COUNT(*)::int AS events, COUNT(DISTINCT e.user_id)::int AS users
+       FROM user_learning_events e JOIN users u ON u.id = e.user_id
+       WHERE e.created_at >= NOW() - ($1::int * INTERVAL '1 day') ${roleCond}
+       GROUP BY e.kind`,
       [days]
     ),
     db.query(
-      `SELECT user_id, COUNT(*)::int AS events,
-              COUNT(DISTINCT created_at::date)::int AS days_active
-       FROM user_learning_events WHERE created_at >= NOW() - ($1::int * INTERVAL '1 day')
-       GROUP BY user_id`,
+      `SELECT e.user_id, COUNT(*)::int AS events,
+              COUNT(DISTINCT e.created_at::date)::int AS days_active
+       FROM user_learning_events e JOIN users u ON u.id = e.user_id
+       WHERE e.created_at >= NOW() - ($1::int * INTERVAL '1 day') ${roleCond}
+       GROUP BY e.user_id`,
       [days]
     ),
     db.query(
@@ -164,10 +171,11 @@ const purposeProgress = async (days = 30) => {
       [days]
     ),
     db.query(
-      `SELECT user_id, kind, COUNT(*)::int AS events,
-              COUNT(DISTINCT created_at::date)::int AS days_active
-       FROM user_learning_events WHERE created_at >= NOW() - ($1::int * INTERVAL '1 day')
-       GROUP BY user_id, kind`,
+      `SELECT e.user_id, e.kind, COUNT(*)::int AS events,
+              COUNT(DISTINCT e.created_at::date)::int AS days_active
+       FROM user_learning_events e JOIN users u ON u.id = e.user_id
+       WHERE e.created_at >= NOW() - ($1::int * INTERVAL '1 day') ${roleCond}
+       GROUP BY e.user_id, e.kind`,
       [days]
     ),
     db.query('SELECT unlocks FROM learning_settings WHERE id = TRUE'),

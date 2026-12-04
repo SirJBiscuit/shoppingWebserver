@@ -79,6 +79,7 @@ const MAX_PAYLOAD_BYTES = 2048;
 const userWindow = new Map();   // userId -> { count, resetAt }
 const globalWindow = new Map(); // 'g' -> { count, resetAt }
 const retentionAt = new Map();  // userId -> last sweep timestamp
+let hasActorRole;               // undefined = not yet checked (migration 141)
 
 const windowHit = (map, key) => {
   const now = Date.now();
@@ -148,6 +149,9 @@ router.post('/events', async (req, res) => {
     const disabled = new Set(settings.disabled_kinds || []);
     const list = Array.isArray(req.body?.events) ? req.body.events.slice(0, 50) : [];
     const tz = typeof req.body?.tz === 'string' ? req.body.tz.slice(0, 64) : null;
+    // Stamp the audience at write time — role changes later don't rewrite
+    // history, and digest queries read it without a users join.
+    const role = row.is_admin ? 'admin' : row.is_beta_tester ? 'beta' : 'user';
     const rows = list
       .filter((e) => KIND_RE.test(String(e?.kind || '')) && !disabled.has(e.kind)
         && !(shedPassive && PASSIVE_KINDS.has(e.kind)))
@@ -158,17 +162,35 @@ router.post('/events', async (req, res) => {
           e.kind,
           JSON.stringify(settings.collect_payloads !== false ? capPayload(e.data) : {}),
           tz,
+          role,
         ];
       });
     if (!rows.length) return res.json({ stored: 0, shed: shedPassive || undefined });
     ingestHit('stored', rows.length);
     ingestStats.totalStored += rows.length;
 
-    await db.query(
-      `INSERT INTO user_learning_events (user_id, kind, data, client_tz)
-       SELECT * FROM UNNEST($1::int[], $2::text[], $3::jsonb[], $4::text[])`,
-      [rows.map((r) => r[0]), rows.map((r) => r[1]), rows.map((r) => r[2]), rows.map((r) => r[3])]
-    );
+    // actor_role arrives with migration 141 — on an older schema fall back
+    // to the 4-column insert so events never drop.
+    if (hasActorRole === undefined) {
+      const c = await db.query(
+        `SELECT 1 FROM information_schema.columns
+         WHERE table_name = 'user_learning_events' AND column_name = 'actor_role'`
+      );
+      hasActorRole = c.rows.length > 0;
+    }
+    if (hasActorRole) {
+      await db.query(
+        `INSERT INTO user_learning_events (user_id, kind, data, client_tz, actor_role)
+         SELECT * FROM UNNEST($1::int[], $2::text[], $3::jsonb[], $4::text[], $5::text[])`,
+        [rows.map((r) => r[0]), rows.map((r) => r[1]), rows.map((r) => r[2]), rows.map((r) => r[3]), rows.map((r) => r[4])]
+      );
+    } else {
+      await db.query(
+        `INSERT INTO user_learning_events (user_id, kind, data, client_tz)
+         SELECT * FROM UNNEST($1::int[], $2::text[], $3::jsonb[], $4::text[])`,
+        [rows.map((r) => r[0]), rows.map((r) => r[1]), rows.map((r) => r[2]), rows.map((r) => r[3])]
+      );
+    }
     // Retention sweep throttled to ~hourly per user, not per request.
     if (Date.now() - (retentionAt.get(req.user.id) || 0) > 3600000) {
       retentionAt.set(req.user.id, Date.now());
@@ -579,10 +601,220 @@ router.get('/admin/daily', isAdmin, async (req, res) => {
 router.get('/admin/progress', isAdmin, async (req, res) => {
   try {
     const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 365);
-    res.json(await insights.purposeProgress(days));
+    const audience = ['admin', 'beta', 'all'].includes(req.query.audience) ? req.query.audience : 'all';
+    res.json(await insights.purposeProgress(days, audience));
   } catch (error) {
     console.error('Admin progress failed:', error);
     res.status(500).json({ error: 'Failed to load progress' });
+  }
+});
+
+// ==================== adminMDL — audience-separated digest ====================
+
+// GET /admin/digest — what admins do vs what beta testers do, side by side,
+// plus computed suggestions (beta silence, ready unlocks, repeat moves).
+router.get('/admin/digest', isAdmin, async (req, res) => {
+  try {
+    const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 365);
+    const [aud, topAdmin, topBeta, repeats] = await Promise.all([
+      db.query(
+        `SELECT CASE WHEN u.is_admin THEN 'admin' WHEN u.is_beta_tester THEN 'beta' ELSE 'user' END AS role,
+                COUNT(*)::int AS events_30d,
+                COUNT(*) FILTER (WHERE e.created_at >= NOW() - INTERVAL '7 days')::int AS events_7d,
+                COUNT(DISTINCT e.user_id)::int AS users,
+                MAX(e.created_at) AS last_seen
+         FROM user_learning_events e JOIN users u ON u.id = e.user_id
+         WHERE e.created_at >= NOW() - ($1::int * INTERVAL '1 day')
+         GROUP BY 1`, [days]
+      ),
+      db.query(
+        `SELECT e.kind, COUNT(*)::int AS n FROM user_learning_events e
+         JOIN users u ON u.id = e.user_id AND u.is_admin
+         WHERE e.created_at >= NOW() - INTERVAL '30 days'
+         GROUP BY e.kind ORDER BY n DESC LIMIT 8`
+      ),
+      db.query(
+        `SELECT e.kind, COUNT(*)::int AS n FROM user_learning_events e
+         JOIN users u ON u.id = e.user_id AND u.is_beta_tester
+         WHERE e.created_at >= NOW() - INTERVAL '30 days'
+         GROUP BY e.kind ORDER BY n DESC LIMIT 8`
+      ),
+      // widgets the admin keeps repositioning — a "you keep moving this" hint
+      db.query(
+        `SELECT e.data->>'id' AS widget, COUNT(*)::int AS n FROM user_learning_events e
+         JOIN users u ON u.id = e.user_id AND u.is_admin
+         WHERE e.kind = 'widget.move' AND e.created_at >= NOW() - INTERVAL '30 days'
+         GROUP BY 1 HAVING COUNT(*) >= 3 ORDER BY n DESC LIMIT 5`
+      ),
+    ]);
+
+    const audiences = Object.fromEntries(['admin', 'beta', 'user'].map((r) => {
+      const row = aud.rows.find((a) => a.role === r) || {};
+      return [r, { users: row.users || 0, events7d: row.events_7d || 0, events30d: row.events_30d || 0, lastSeen: row.last_seen || null }];
+    }));
+
+    // Computed suggestions — the "tell the admin what the data says" layer.
+    const hints = [];
+    if (audiences.beta.events7d === 0) {
+      hints.push({
+        level: 'warn', id: 'beta-silence',
+        title: 'No beta tester activity in 7 days',
+        detail: 'Admin usage is carrying the learning model right now — admin-side insights and unlocks are the reliable signal until testers come back.',
+      });
+    }
+    if (audiences.admin.events7d > 0 && topAdmin.rows[0]) {
+      hints.push({
+        level: 'info', id: 'admin-top-kind',
+        title: `Your top action: ${topAdmin.rows[0].kind} (${topAdmin.rows[0].n}× / 30d)`,
+        detail: 'This is what the system sees you doing most — features touching it are the highest-impact optimization targets.',
+      });
+    }
+    repeats.rows.forEach((r) => {
+      hints.push({
+        level: 'suggest', id: `repeat-move-${r.widget}`,
+        title: `You keep moving "${r.widget}" (${r.n}× / 30d)`,
+        detail: 'Repeated repositioning usually means the default placement is wrong — consider locking it or making your layout a preset.',
+      });
+    });
+    if (audiences.user.users > 0 && audiences.admin.events30d > 0) {
+      hints.push({
+        level: 'info', id: 'user-coverage',
+        title: `${audiences.user.users} regular user${audiences.user.users === 1 ? '' : 's'} generating data`,
+        detail: 'Non-beta traffic counts toward global purposes (error-watch, feature-map) but not the admin/beta pools.',
+      });
+    }
+
+    res.json({
+      days, audiences,
+      adminTopKinds: topAdmin.rows,
+      betaTopKinds: topBeta.rows,
+      repeatMoves: repeats.rows,
+      hints,
+    });
+  } catch (error) {
+    console.error('Admin digest failed:', error);
+    res.status(500).json({ error: 'Failed to build digest' });
+  }
+});
+
+// ---- Goals — tasks the system tracks for the admin -----------------------
+
+const seedGoals = async () => {
+  const seed = [
+    { title: 'Generate 100 admin learning events', detail: 'Just use the app — admin activity is the primary training source right now.', kind: '*', target: 100 },
+    { title: 'Arrange your dashboard (10 widget moves)', detail: 'Moves teach the layout learner your preferred arrangement.', kind: 'widget.move', target: 10 },
+    { title: 'Answer 3 expectation prompts', detail: '"What did you expect?" answers teach the system intent, not just clicks.', kind: 'expectation.answer', target: 3 },
+  ];
+  for (const g of seed) {
+    await db.query(
+      `INSERT INTO admin_learning_goals (title, detail, kind, target, seeded) VALUES ($1, $2, $3, $4, TRUE)
+       ON CONFLICT DO NOTHING`, [g.title, g.detail, g.kind, g.target]
+    );
+  }
+};
+
+router.get('/admin/goals', isAdmin, async (_req, res) => {
+  try {
+    const existing = await db.query('SELECT COUNT(*)::int AS n FROM admin_learning_goals');
+    if (existing.rows[0].n === 0) await seedGoals();
+    const goals = await db.query(
+      `SELECT g.*,
+              COALESCE((SELECT COUNT(*) FROM user_learning_events e
+                        JOIN users u ON u.id = e.user_id AND u.is_admin
+                        WHERE (g.kind IS NULL OR g.kind = '*' OR e.kind = g.kind)
+                          AND e.created_at >= g.created_at), 0)::int AS progress
+       FROM admin_learning_goals g ORDER BY g.status = 'done', g.status = 'dismissed', g.created_at`
+    );
+    res.json({ goals: goals.rows.map((g) => ({ ...g, pct: g.target ? Math.min(100, Math.round((g.progress / g.target) * 100)) : 0 })) });
+  } catch (error) {
+    console.error('Goals fetch failed:', error);
+    res.status(500).json({ error: 'Failed to load goals' });
+  }
+});
+
+router.post('/admin/goals', isAdmin, async (req, res) => {
+  try {
+    const title = String(req.body?.title || '').trim().slice(0, 200);
+    if (!title) return res.status(400).json({ error: 'title required' });
+    const r = await db.query(
+      `INSERT INTO admin_learning_goals (title, detail, kind, target) VALUES ($1, $2, $3, $4) RETURNING *`,
+      [title, String(req.body?.detail || '').slice(0, 500) || null,
+       KIND_RE.test(req.body?.kind || '') ? req.body.kind : null,
+       Math.min(Math.max(parseInt(req.body?.target, 10) || 1, 1), 100000)]
+    );
+    res.status(201).json(r.rows[0]);
+  } catch (error) {
+    console.error('Goal create failed:', error);
+    res.status(500).json({ error: 'Failed to create goal' });
+  }
+});
+
+router.patch('/admin/goals/:id', isAdmin, async (req, res) => {
+  try {
+    const status = ['active', 'done', 'dismissed'].includes(req.body?.status) ? req.body.status : null;
+    if (!status) return res.status(400).json({ error: 'status must be active|done|dismissed' });
+    const r = await db.query(
+      `UPDATE admin_learning_goals SET status = $2, resolved_at = CASE WHEN $2 = 'active' THEN NULL ELSE NOW() END
+       WHERE id = $1 RETURNING *`, [req.params.id, status]
+    );
+    if (!r.rows[0]) return res.status(404).json({ error: 'Goal not found' });
+    res.json(r.rows[0]);
+  } catch (error) {
+    console.error('Goal update failed:', error);
+    res.status(500).json({ error: 'Failed to update goal' });
+  }
+});
+
+// ---- Expectations — "what did you expect?" Q&A feed ----------------------
+
+router.get('/admin/expectations', isAdmin, async (req, res) => {
+  try {
+    const status = ['pending', 'answered', 'dismissed', 'all'].includes(req.query.status) ? req.query.status : 'pending';
+    const r = await db.query(
+      `SELECT * FROM admin_expectations ${status === 'all' ? '' : 'WHERE status = $1'}
+       ORDER BY asked_at DESC LIMIT 100`,
+      status === 'all' ? [] : [status]
+    );
+    res.json({ expectations: r.rows });
+  } catch (error) {
+    console.error('Expectations fetch failed:', error);
+    res.status(500).json({ error: 'Failed to load expectations' });
+  }
+});
+
+router.post('/admin/expectations', isAdmin, async (req, res) => {
+  try {
+    const prompt = String(req.body?.prompt || 'Did you expect something to happen here?').slice(0, 300);
+    const r = await db.query(
+      `INSERT INTO admin_expectations (user_id, prompt, context) VALUES ($1, $2, $3) RETURNING *`,
+      [req.user.id, prompt, JSON.stringify(capPayload(req.body?.context))]
+    );
+    res.status(201).json(r.rows[0]);
+  } catch (error) {
+    console.error('Expectation create failed:', error);
+    res.status(500).json({ error: 'Failed to record expectation' });
+  }
+});
+
+router.patch('/admin/expectations/:id', isAdmin, async (req, res) => {
+  try {
+    const status = ['answered', 'dismissed'].includes(req.body?.status) ? req.body.status : 'answered';
+    const r = await db.query(
+      `UPDATE admin_expectations SET status = $2, answer = $3, answered_at = NOW()
+       WHERE id = $1 AND user_id = $4 RETURNING *`,
+      [req.params.id, status, String(req.body?.answer || '').slice(0, 500) || null, req.user.id]
+    );
+    if (!r.rows[0]) return res.status(404).json({ error: 'Expectation not found' });
+    // Answering is itself a learning event — the "expectation.answer" goal
+    // kind tracks it alongside everything else.
+    await db.query(
+      `INSERT INTO user_learning_events (user_id, kind, data) VALUES ($1, 'expectation.answer', $2)`,
+      [req.user.id, JSON.stringify({ expectationId: Number(req.params.id) })]
+    ).catch(() => {});
+    res.json(r.rows[0]);
+  } catch (error) {
+    console.error('Expectation update failed:', error);
+    res.status(500).json({ error: 'Failed to update expectation' });
   }
 });
 

@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
-import { Activity, BarChart3, BookOpen, ChevronDown, ChevronRight, Download, RefreshCw, Search, Trash2, Users } from 'lucide-react';
+import { Activity, BarChart3, BookOpen, ChevronDown, ChevronRight, Download, RefreshCw, Search, Trash2, Users, Target, HelpCircle, Check, X, Brain } from 'lucide-react';
 import { KIND_GUIDE, PURPOSE_GUIDE, ARCHITECTURE_NOTES } from './learningGuide';
 import api from '../../services/api';
 import ConfirmModal from '../../limbo/modals/ConfirmModal';
@@ -86,6 +86,14 @@ export default function LearningAnalyticsPanel({ compact = false, view = 'analyt
   const [search, setSearch] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
   const [error, setError] = useState('');
+  // AdminMDL — audience-separated digest, goals, expectation Q&A
+  const [digest, setDigest] = useState(null);
+  const [goals, setGoals] = useState([]);
+  const [expectations, setExpectations] = useState([]);
+  const [audience, setAudience] = useState('admin');
+  const [audProgress, setAudProgress] = useState([]);
+  const [answers, setAnswers] = useState({});
+  const [newGoal, setNewGoal] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -205,8 +213,31 @@ export default function LearningAnalyticsPanel({ compact = false, view = 'analyt
     } else if (view === 'cohort') {
       api.get('/learning/admin/heatmap', { params: { days, group: 'beta' } })
         .then((r) => setHeatmap(r.data)).catch(() => setHeatmap(null));
+    } else if (view === 'adminmdl') {
+      api.get('/learning/admin/digest', { params: { days } }).then((r) => setDigest(r.data)).catch(() => setDigest(null));
+      api.get('/learning/admin/goals').then((r) => setGoals(r.data.goals || [])).catch(() => setGoals([]));
+      api.get('/learning/admin/expectations', { params: { status: 'all' } }).then((r) => setExpectations(r.data.expectations || [])).catch(() => setExpectations([]));
+      api.get('/learning/admin/progress', { params: { days, audience } }).then((r) => setAudProgress(r.data || [])).catch(() => setAudProgress([]));
     }
-  }, [view, days, userId, loadTraining]);
+  }, [view, days, userId, audience, loadTraining]);
+
+  const reloadAdminMdl = () => {
+    api.get('/learning/admin/goals').then((r) => setGoals(r.data.goals || [])).catch(() => {});
+    api.get('/learning/admin/expectations', { params: { status: 'all' } }).then((r) => setExpectations(r.data.expectations || [])).catch(() => {});
+  };
+  const setGoalStatus = async (id, status) => { await api.patch(`/learning/admin/goals/${id}`, { status }).catch(() => {}); reloadAdminMdl(); };
+  const addGoal = async () => {
+    const title = newGoal.trim();
+    if (!title) return;
+    await api.post('/learning/admin/goals', { title }).catch(() => {});
+    setNewGoal('');
+    reloadAdminMdl();
+  };
+  const answerExpectation = async (id, status) => {
+    await api.patch(`/learning/admin/expectations/${id}`, { status, answer: answers[id] || '' }).catch(() => {});
+    setAnswers((a) => ({ ...a, [id]: '' }));
+    reloadAdminMdl();
+  };
 
   useEffect(() => {
     if (view === 'users' && userId) {
@@ -632,6 +663,159 @@ export default function LearningAnalyticsPanel({ compact = false, view = 'analyt
               {r.last_harvest_at && <span className="text-[10px] text-gray-400">last {new Date(r.last_harvest_at).toLocaleDateString()}</span>}
             </div>
           ))}
+        </div>
+      </>)}
+
+      {view === 'adminmdl' && (<>
+        {/* AdminMDL — admin learning kept separate from beta/user learning.
+            Audience cards → hints → goals → expectation Q&A → digestables. */}
+
+        {/* Audience split — admin data is the priority pool while testers are quiet */}
+        <div className="grid grid-cols-3 gap-2 mb-4">
+          {[
+            ['admin', 'Admins', 'text-violet-500', 'bg-violet-500/10'],
+            ['beta', 'Beta testers', 'text-cyan-500', 'bg-cyan-500/10'],
+            ['user', 'Users', 'text-gray-500', 'bg-gray-500/10'],
+          ].map(([key, label, tc, bg]) => {
+            const a = digest?.audiences?.[key] || {};
+            return (
+              <div key={key} className={`rounded-xl ${bg} p-3`}>
+                <div className={`text-[10px] font-bold uppercase ${tc}`}>{label}</div>
+                <div className="text-lg font-bold text-gray-800 dark:text-gray-100">{a.events30d || 0}</div>
+                <div className="text-[10px] text-gray-500 dark:text-gray-400">
+                  {a.events7d || 0} this week · {a.users || 0} user{a.users === 1 ? '' : 's'}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Computed hints — what the data says */}
+        {(digest?.hints || []).length > 0 && (
+          <div className="space-y-1.5 mb-4">
+            {digest.hints.map((h) => (
+              <div key={h.id} className={`rounded-lg border px-3 py-2 text-xs ${
+                h.level === 'warn' ? 'border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-300'
+                : h.level === 'suggest' ? 'border-violet-300 dark:border-violet-700 bg-violet-50 dark:bg-violet-900/20 text-violet-700 dark:text-violet-300'
+                : 'border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300'
+              }`}>
+                <div className="font-semibold">{h.title}</div>
+                <div className="opacity-80 mt-0.5">{h.detail}</div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Goals — tasks the system tracks for the admin */}
+        <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-3 mb-4">
+          <div className="flex items-center gap-2 mb-2">
+            <Target className="w-4 h-4 text-violet-500" />
+            <span className="text-xs font-bold text-gray-800 dark:text-gray-100">Admin goals</span>
+            <span className="text-[10px] text-gray-400 ml-auto">{goals.filter((g) => g.status === 'active').length} active</span>
+          </div>
+          <div className="space-y-1.5">
+            {goals.map((g) => (
+              <div key={g.id} className={`flex items-center gap-2 rounded-lg px-2 py-1.5 ${g.status !== 'active' ? 'opacity-50' : 'bg-gray-50 dark:bg-gray-700/40'}`}>
+                <button type="button" onClick={() => setGoalStatus(g.id, g.status === 'done' ? 'active' : 'done')} title={g.status === 'done' ? 'Reopen' : 'Mark done'}
+                  className={`shrink-0 w-5 h-5 rounded-full border flex items-center justify-center ${g.status === 'done' ? 'bg-emerald-500 border-emerald-500 text-white' : 'border-gray-300 dark:border-gray-500 text-transparent hover:border-emerald-400'}`}>
+                  <Check className="w-3 h-3" />
+                </button>
+                <div className="flex-1 min-w-0">
+                  <div className={`text-xs font-semibold truncate ${g.status === 'done' ? 'line-through text-gray-400' : 'text-gray-800 dark:text-gray-100'}`}>{g.title}</div>
+                  {g.detail && <div className="text-[10px] text-gray-400 truncate">{g.detail}</div>}
+                  {g.kind && g.status === 'active' && (
+                    <div className="mt-1 h-1 rounded-full bg-gray-200 dark:bg-gray-600 overflow-hidden">
+                      <div className="h-full bg-violet-500 transition-all" style={{ width: `${g.pct}%` }} />
+                    </div>
+                  )}
+                </div>
+                {g.kind && <span className="text-[10px] text-gray-400 shrink-0">{g.progress}/{g.target}</span>}
+                <button type="button" onClick={() => setGoalStatus(g.id, 'dismissed')} title="Dismiss"
+                  className="shrink-0 p-1 text-gray-300 hover:text-red-400"><X className="w-3 h-3" /></button>
+              </div>
+            ))}
+          </div>
+          <div className="flex gap-1.5 mt-2">
+            <input value={newGoal} onChange={(e) => setNewGoal(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addGoal()}
+              placeholder="Add a goal…"
+              className="flex-1 min-w-0 px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 placeholder-gray-400" />
+            <button type="button" onClick={addGoal} disabled={!newGoal.trim()}
+              className="px-2.5 py-1.5 rounded-lg bg-violet-500 hover:bg-violet-600 text-white text-xs font-semibold disabled:opacity-40">Add</button>
+          </div>
+        </div>
+
+        {/* Expectations — "what did you expect?" capture feed */}
+        <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-3 mb-4">
+          <div className="flex items-center gap-2 mb-2">
+            <HelpCircle className="w-4 h-4 text-amber-500" />
+            <span className="text-xs font-bold text-gray-800 dark:text-gray-100">Expectations</span>
+            <span className="text-[10px] text-gray-400 ml-auto">{expectations.filter((e) => e.status === 'pending').length} pending</span>
+          </div>
+          {expectations.filter((e) => e.status === 'pending').map((e) => (
+            <div key={e.id} className="rounded-lg bg-amber-50 dark:bg-amber-900/15 border border-amber-200 dark:border-amber-800/40 p-2.5 mb-1.5">
+              <div className="text-xs font-semibold text-gray-800 dark:text-gray-100">{e.prompt}</div>
+              <div className="text-[10px] text-gray-400 mt-0.5">
+                {e.context?.element ? `${e.context.element} · ` : ''}{fmtTime(e.asked_at)}
+              </div>
+              <div className="flex gap-1.5 mt-1.5">
+                <input value={answers[e.id] || ''} onChange={(ev) => setAnswers((a) => ({ ...a, [e.id]: ev.target.value }))}
+                  onKeyDown={(ev) => ev.key === 'Enter' && answers[e.id]?.trim() && answerExpectation(e.id, 'answered')}
+                  placeholder="What did you expect?"
+                  className="flex-1 min-w-0 px-2 py-1 text-[11px] rounded-md border border-amber-300 dark:border-amber-700 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100 placeholder-gray-400" />
+                <button type="button" onClick={() => answerExpectation(e.id, 'answered')} disabled={!answers[e.id]?.trim()}
+                  className="px-2 py-1 rounded-md bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-semibold disabled:opacity-40">Answer</button>
+                <button type="button" onClick={() => answerExpectation(e.id, 'dismissed')} title="Dismiss"
+                  className="px-1.5 py-1 rounded-md text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-700"><X className="w-3.5 h-3.5" /></button>
+              </div>
+            </div>
+          ))}
+          {expectations.filter((e) => e.status === 'answered').slice(0, 5).map((e) => (
+            <div key={e.id} className="flex items-start gap-2 px-2 py-1.5 text-[11px] text-gray-500 dark:text-gray-400 border-b border-gray-100 dark:border-gray-700/50 last:border-0">
+              <Check className="w-3 h-3 text-emerald-500 mt-0.5 shrink-0" />
+              <span className="flex-1 min-w-0"><span className="text-gray-400">{e.prompt}</span> → <span className="text-gray-700 dark:text-gray-200">{e.answer}</span></span>
+            </div>
+          ))}
+          {!expectations.length && <div className="text-[11px] text-gray-400 py-2 text-center">No expectation prompts yet — they appear when you dead-click or repeat an action expecting something.</div>}
+        </div>
+
+        {/* Digestables — audience-scoped capability unlocks */}
+        <div className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-3">
+          <div className="flex items-center gap-2 mb-2">
+            <Brain className="w-4 h-4 text-cyan-500" />
+            <span className="text-xs font-bold text-gray-800 dark:text-gray-100">Digestable features</span>
+            <div className="ml-auto flex gap-1">
+              {[['admin', 'Admin'], ['beta', 'Beta'], ['all', 'All']].map(([k, label]) => (
+                <button key={k} type="button" onClick={() => setAudience(k)}
+                  className={`px-2 py-1 rounded-md text-[10px] font-bold ${audience === k ? 'bg-cyan-500 text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-300'}`}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            {audProgress.map((p) => (
+              <div key={p.id} className="rounded-lg bg-gray-50 dark:bg-gray-700/40 px-3 py-2">
+                <div className="flex items-center gap-2">
+                  <span className="flex-1 min-w-0 text-xs font-semibold text-gray-800 dark:text-gray-100 truncate">{p.label}</span>
+                  <span className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded ${
+                    p.status === 'ready' ? 'bg-emerald-500/15 text-emerald-600'
+                    : p.status === 'warming' ? 'bg-amber-500/15 text-amber-600'
+                    : 'bg-gray-500/10 text-gray-400'}`}>{p.status}</span>
+                  {p.enabled && <span className="text-[9px] font-bold text-emerald-500">ON</span>}
+                  <button type="button" disabled={p.status !== 'ready' && !p.enabled}
+                    onClick={() => enableUnlock(p.id, !p.enabled).then(() => api.get('/learning/admin/progress', { params: { days, audience } }).then((r) => setAudProgress(r.data || [])).catch(() => {}))}
+                    className={`px-2 py-1 rounded-md text-[10px] font-bold disabled:opacity-30 ${
+                      p.enabled ? 'bg-gray-200 dark:bg-gray-600 text-gray-600 dark:text-gray-200' : 'bg-cyan-500 text-white'}`}>
+                    {p.enabled ? 'Disable' : 'Enable'}
+                  </button>
+                </div>
+                <div className="mt-1 h-1 rounded-full bg-gray-200 dark:bg-gray-600 overflow-hidden">
+                  <div className={`h-full transition-all ${p.status === 'ready' ? 'bg-emerald-500' : 'bg-cyan-400'}`} style={{ width: `${p.pct}%` }} />
+                </div>
+                <div className="text-[10px] text-gray-400 mt-1 truncate">{p.unlock}</div>
+              </div>
+            ))}
+          </div>
         </div>
       </>)}
 

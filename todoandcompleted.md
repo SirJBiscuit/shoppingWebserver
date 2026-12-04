@@ -1026,3 +1026,10 @@ release note. No Devin/Windsurf attribution in commits, ever.
 ## Still open / backlog
 - StoreManager unreachable for regular users (sidebar Manage Stores removed with admin consolidation — needs a new home: settings or store picker)
 - Widget-system expansion; MDL products tab
+
+## AdminMDL — admin learning separated from beta/user (uncommitted -> this push)
+- Migration 141: actor_role on user_learning_events (+backfill), admin_learning_goals, admin_expectations
+- Event ingest stamps actor_role (admin/beta/user); column-tolerant fallback for pre-141 prod DBs
+- Admin endpoints: /learning/admin/digest (audience cards + hints), /goals CRUD+patch, /expectations post/patch, /progress?audience=admin|beta|all
+- LearningAnalytics panel: new AdminMDL view — audience split cards, hints, goals w/ progress + custom goals, expectation Q&A feed, audience-scoped digestable unlocks
+- AdminExpectationLayer (App.js): admin dead-click detector (3 clicks/2.5s on non-interactive = expectation prompt + in-page 'what did you expect?' card)
