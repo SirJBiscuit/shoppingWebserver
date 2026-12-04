@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Store, Search, Trash2, RefreshCw, MapPin, Heart, User, Newspaper, Plus } from 'lucide-react';
+import { Store, Search, Trash2, RefreshCw, MapPin, Heart, User, Newspaper, Plus, DownloadCloud } from 'lucide-react';
 import AdminFloatShell from './AdminFloatShell';
 import ConfirmModal from '../../limbo/modals/ConfirmModal';
 import api from '../../services/api';
@@ -20,6 +20,7 @@ const StoresFloatPanel = ({ onClose }) => {
 
   // Flyers tab
   const [flyers, setFlyers] = useState([]);
+  const [flyerStats, setFlyerStats] = useState(null);
   const [flyerStore, setFlyerStore] = useState('');
   const [weekStart, setWeekStart] = useState('');
   const [weekEnd, setWeekEnd] = useState('');
@@ -28,6 +29,8 @@ const StoresFloatPanel = ({ onClose }) => {
   const [itemsText, setItemsText] = useState('');
   const [saving, setSaving] = useState(false);
   const [flyerDelete, setFlyerDelete] = useState(null);
+  const [scraping, setScraping] = useState(false);
+  const [scrapeMsg, setScrapeMsg] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -37,8 +40,11 @@ const StoresFloatPanel = ({ onClose }) => {
   }, []);
 
   const loadFlyers = useCallback(async () => {
-    try { const { data } = await api.get('/stores/admin/flyers'); setFlyers(data.flyers || []); }
-    catch { setFlyers([]); }
+    try {
+      const { data } = await api.get('/stores/admin/flyers');
+      setFlyers(data.flyers || []);
+      setFlyerStats(data.stats || null);
+    } catch { setFlyers([]); setFlyerStats(null); }
   }, []);
 
   useEffect(() => { load(); loadFlyers(); }, [load, loadFlyers]);
@@ -72,6 +78,23 @@ const StoresFloatPanel = ({ onClose }) => {
     finally { setSaving(false); }
   };
 
+  // Scrape: pull candidate sale items off the flyer page into the items
+  // box for review — nothing saves until "Add weekly ad" is clicked.
+  const scrape = async () => {
+    if (!flyerUrl) return;
+    setScraping(true); setScrapeMsg(null);
+    try {
+      const { data } = await api.post('/stores/admin/flyers/scrape', { url: flyerUrl });
+      const items = data.items || [];
+      setItemsText(items.map((it) => it.price != null ? `${it.name}, ${it.price}` : it.name).join('\n'));
+      setScrapeMsg(items.length
+        ? `${items.length} items pulled (${data.source}, ${(data.elapsedMs / 1000).toFixed(1)}s) — review below`
+        : 'No sale items found on that page — try a different flyer URL');
+    } catch (e) {
+      setScrapeMsg(e.response?.data?.error || 'Scrape failed — check the URL');
+    } finally { setScraping(false); }
+  };
+
   const removeFlyer = async () => {
     try {
       await api.delete(`/stores/${flyerDelete.store_id}/flyers/${flyerDelete.id}`);
@@ -102,9 +125,18 @@ const StoresFloatPanel = ({ onClose }) => {
       </div>
       {tab === 'flyers' ? (
         <div className="p-3 space-y-2">
+          {/* How much ad data exists — flyers / extracted items / stores */}
+          {flyerStats && (
+            <div className="flex items-center gap-1.5">
+              {[`${flyerStats.flyers} flyers`, `${flyerStats.items} items`, `${flyerStats.stores} stores`].map((s) => (
+                <span key={s} className="text-[10px] px-1.5 py-0.5 rounded-full bg-violet-500/10 text-violet-500 font-semibold">{s}</span>
+              ))}
+            </div>
+          )}
           {/* New flyer — week range + optional flyer/PDF link + item lines.
               Item lines ("Milk, 2.99") become scraped_data, which both the
-              weekly-ads endpoint and the MDL harvester consume. */}
+              weekly-ads endpoint and the MDL harvester consume. Scrape pulls
+              candidates off the flyer page into the box for review first. */}
           <div className="bg-white dark:bg-gray-800 rounded-lg shadow p-3 space-y-2">
             <div className="flex gap-2">
               <select value={flyerStore} onChange={(e) => setFlyerStore(e.target.value)}
@@ -118,11 +150,18 @@ const StoresFloatPanel = ({ onClose }) => {
                 className="w-[130px] px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100" />
             </div>
             <div className="flex gap-2">
-              <input value={flyerUrl} onChange={(e) => setFlyerUrl(e.target.value)} placeholder="Flyer page URL (optional)"
+              <input value={flyerUrl} onChange={(e) => setFlyerUrl(e.target.value)} placeholder="Flyer page URL — paste then Scrape"
                 className="flex-1 min-w-0 px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 placeholder-gray-400" />
               <input value={pdfUrl} onChange={(e) => setPdfUrl(e.target.value)} placeholder="PDF URL (optional)"
                 className="flex-1 min-w-0 px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 placeholder-gray-400" />
+              <button type="button" onClick={scrape} disabled={scraping || !flyerUrl}
+                className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[11px] font-semibold hover:bg-amber-500/25 disabled:opacity-40 transition-colors"
+                title="Fetch the flyer page and extract sale items for review">
+                <DownloadCloud className={`w-3.5 h-3.5 ${scraping ? 'animate-bounce' : ''}`} />
+                {scraping ? 'Scraping…' : 'Scrape'}
+              </button>
             </div>
+            {scrapeMsg && <p className="text-[10px] text-amber-600 dark:text-amber-400">{scrapeMsg}</p>}
             <textarea value={itemsText} onChange={(e) => setItemsText(e.target.value)} rows={4}
               placeholder={"Sale items, one per line:\nMilk, 2.99\nGround Beef, 4.49\nEggs"}
               className="w-full px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 placeholder-gray-400 font-mono" />

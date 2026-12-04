@@ -3,6 +3,7 @@ const db = require('../database/db');
 const { authenticateToken, isAdmin } = require('../middleware/auth');
 const { requireFeature } = require('../middleware/featureAccess');
 const { normName, learnTerm, resolveStore } = require('../services/mdlTerms');
+const { scrapeFlyerUrl } = require('../utils/flyerScraper');
 
 const router = express.Router();
 
@@ -41,7 +42,9 @@ router.delete('/admin/:storeId', isAdmin, async (req, res) => {
   }
 });
 
-// Admin: every weekly-ad flyer across all stores, newest week first.
+// Admin: every weekly-ad flyer across all stores, newest week first —
+// plus a stats summary (total flyers / items / stores covered) so the
+// Flyers tab can answer "how much ad data do we have".
 // Registered before /:storeId/flyers so "admin" isn't parsed as a store id.
 router.get('/admin/flyers', isAdmin, async (req, res) => {
   try {
@@ -54,10 +57,31 @@ router.get('/admin/flyers', isAdmin, async (req, res) => {
        FROM store_flyers f JOIN store_locations sl ON sl.id = f.store_id
        ORDER BY f.week_start DESC NULLS LAST, f.created_at DESC`
     );
-    res.json({ flyers: result.rows });
+    const stats = {
+      flyers: result.rows.length,
+      items: result.rows.reduce((s, f) => s + (f.item_count || 0), 0),
+      stores: new Set(result.rows.map((f) => f.store_id)).size,
+    };
+    res.json({ flyers: result.rows, stats });
   } catch (error) {
     console.error('Error fetching flyers (admin):', error);
     res.status(500).json({ error: 'Failed to fetch flyers' });
+  }
+});
+
+// Admin: scrape a weekly-ad page and return sale-item candidates for
+// review — nothing is saved here; the admin confirms into the items box.
+router.post('/admin/flyers/scrape', isAdmin, async (req, res) => {
+  try {
+    const { url } = req.body;
+    if (!url || !/^https?:\/\//i.test(url)) {
+      return res.status(400).json({ error: 'A valid flyer page URL is required' });
+    }
+    const result = await scrapeFlyerUrl(url);
+    res.json(result);
+  } catch (error) {
+    console.error('Error scraping flyer:', error.message);
+    res.status(502).json({ error: `Scrape failed: ${error.message}` });
   }
 });
 
