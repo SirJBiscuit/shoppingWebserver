@@ -16,7 +16,20 @@ const db = require('../database/db');
 const NTFY_BASE = process.env.NTFY_BASE_URL || 'https://ntfy.sh';
 const TOPIC_RE = /^[a-zA-Z0-9_-]{1,200}$/;
 
-const sanitizeTopic = (t) => (typeof t === 'string' && TOPIC_RE.test(t.trim()) ? t.trim() : null);
+// Accepts either a bare topic ("listzy-abc") or a pasted URL
+// ("https://ntfy.sh/listzy-abc") — URLs normalize to their last path
+// segment so pasting the app's subscription URL just works.
+const sanitizeTopic = (t) => {
+  if (typeof t !== 'string') return null;
+  let s = t.trim();
+  if (s.includes('://') || s.includes('/')) {
+    try {
+      const u = new URL(s.startsWith('http') ? s : `https://${s}`);
+      s = u.pathname.split('/').filter(Boolean).pop() || '';
+    } catch { s = s.split('/').filter(Boolean).pop() || ''; }
+  }
+  return TOPIC_RE.test(s) ? s : null;
+};
 
 /** Best-effort send log — powers the floating ntfy panel's recent feed.
  *  Never throws; silently skips when the table doesn't exist yet. */
@@ -32,10 +45,12 @@ async function logSend(userId, type, title, message, delivered, scope = 'user') 
   }
 }
 
-/** Low-level publish. Returns true/false. Never throws. */
-async function publish(topic, title, message, { tags = 'listzy', priority = 3 } = {}) {
+/** Low-level publish with the failure reason — /ntfy/test needs the
+ *  "why" (unreachable host vs rejected topic vs bad topic format). */
+async function publishResult(topic, title, message, { tags = 'listzy', priority = 3 } = {}) {
   const safe = sanitizeTopic(topic);
-  if (!safe || typeof fetch !== 'function') return false;
+  if (!safe) return { ok: false, error: `invalid topic "${topic}"` };
+  if (typeof fetch !== 'function') return { ok: false, error: 'no fetch (Node <18)' };
   try {
     const res = await fetch(`${NTFY_BASE}/${safe}`, {
       method: 'POST',
@@ -48,11 +63,17 @@ async function publish(topic, title, message, { tags = 'listzy', priority = 3 } 
       body: String(message || ''),
       signal: AbortSignal.timeout(5000),
     });
-    return res.ok;
+    if (!res.ok) return { ok: false, error: `${NTFY_BASE} responded ${res.status}` };
+    return { ok: true };
   } catch (err) {
     console.warn('ntfy publish failed:', err.message);
-    return false;
+    return { ok: false, error: `${NTFY_BASE} unreachable: ${err.message}` };
   }
+}
+
+/** Low-level publish. Returns true/false. Never throws. */
+async function publish(...args) {
+  return (await publishResult(...args)).ok;
 }
 
 /** Load one user's ntfy settings row (may not exist). On a partially
@@ -228,6 +249,7 @@ async function writeWatchdogFile(topic, enabled, types = {}) {
 
 module.exports = {
   publish,
+  publishResult,
   logSend,
   sanitizeTopic,
   getUserSettings,

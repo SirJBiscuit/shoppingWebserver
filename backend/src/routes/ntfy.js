@@ -48,8 +48,11 @@ router.get('/settings', authenticateToken, async (req, res) => {
 router.put('/settings', authenticateToken, async (req, res) => {
   try {
     const { topic = '', enabled = false, types = {} } = req.body;
-    const safeTopic = typeof topic === 'string' ? topic.trim() : '';
-    if (safeTopic && !ntfy.sanitizeTopic(safeTopic)) {
+    // Normalize through the service sanitizer — pasting the ntfy app's
+    // subscription URL ("https://ntfy.sh/mytopic") stores just "mytopic".
+    const raw = typeof topic === 'string' ? topic.trim() : '';
+    const safeTopic = ntfy.sanitizeTopic(raw) || '';
+    if (raw && !safeTopic) {
       return res.status(400).json({ error: 'Topic may only contain letters, numbers, dashes and underscores' });
     }
 
@@ -113,9 +116,9 @@ router.post('/test', authenticateToken, async (req, res) => {
   try {
     const s = await ntfy.getUserSettings(req.user.id);
     if (!s?.topic) return res.status(400).json({ error: 'Save a topic first' });
-    const ok = await ntfy.publish(s.topic, 'Listzy test 🎉', 'Push notifications are working!', { tags: 'tada', priority: 4 });
-    await ntfy.logSend(req.user.id, 'test', 'Listzy test 🎉', 'Push notifications are working!', ok);
-    if (!ok) return res.status(502).json({ error: 'Could not reach ntfy — check the topic name' });
+    const r = await ntfy.publishResult(s.topic, 'Listzy test 🎉', 'Push notifications are working!', { tags: 'tada', priority: 4 });
+    await ntfy.logSend(req.user.id, 'test', 'Listzy test 🎉', 'Push notifications are working!', r.ok);
+    if (!r.ok) return res.status(502).json({ error: r.error || 'Could not reach ntfy', topic: s.topic });
     res.json({ success: true });
   } catch (error) {
     console.error('Error sending ntfy test:', error);
@@ -145,8 +148,11 @@ router.get('/admin/settings', authenticateToken, isAdmin, async (_req, res) => {
 router.put('/admin/settings', authenticateToken, isAdmin, async (req, res) => {
   try {
     const { topic = '', enabled = false, types = {} } = req.body;
-    const safeTopic = typeof topic === 'string' ? topic.trim() : '';
-    if (safeTopic && !ntfy.sanitizeTopic(safeTopic)) {
+    // Normalize through the service sanitizer — pasting the ntfy app's
+    // subscription URL ("https://ntfy.sh/mytopic") stores just "mytopic".
+    const raw = typeof topic === 'string' ? topic.trim() : '';
+    const safeTopic = ntfy.sanitizeTopic(raw) || '';
+    if (raw && !safeTopic) {
       return res.status(400).json({ error: 'Topic may only contain letters, numbers, dashes and underscores' });
     }
 
