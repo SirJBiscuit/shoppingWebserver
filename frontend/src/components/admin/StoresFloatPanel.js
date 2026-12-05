@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Store, Search, Trash2, RefreshCw, MapPin, Heart, User, Newspaper, Plus, DownloadCloud, Radar, Check, X, ChevronDown } from 'lucide-react';
+import { Store, Search, Trash2, RefreshCw, MapPin, Heart, User, Newspaper, Plus, DownloadCloud, Radar, Check, X, ChevronDown, Sparkles } from 'lucide-react';
 import AdminFloatShell from './AdminFloatShell';
 import ConfirmModal from '../../limbo/modals/ConfirmModal';
 import api from '../../services/api';
@@ -42,6 +42,7 @@ const StoresFloatPanel = ({ onClose }) => {
   const [expandedFlyer, setExpandedFlyer] = useState(null); // published flyer id
   const [rescanning, setRescanning] = useState(null); // flyer id being rescanned
   const [rescanMsg, setRescanMsg] = useState({}); // {flyerId: message}
+  const [sanitizing, setSanitizing] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -165,6 +166,24 @@ const StoresFloatPanel = ({ onClose }) => {
     } finally { setRescanning(null); }
   };
 
+  // One-click repair: re-clean every stored flyer + pending packet with the
+  // hardened gate, and prune the junk they already taught MDL.
+  const sanitizeAll = async () => {
+    setSanitizing(true); setDiscoverMsg(null);
+    try {
+      const { data } = await api.post('/stores/admin/flyers/sanitize');
+      const p = data.mdlPruned || {};
+      setDiscoverMsg(
+        `Cleaned: ${data.flyerItemsDropped} flyer rows dropped across ${data.flyersTouched} ads, ` +
+        `${data.candidateItemsDropped} packet rows — MDL pruned ${p.products || 0} products, ` +
+        `${p.categories || 0} category learnings, ${p.names || 0} names`
+      );
+      loadFlyers(); loadCandidates();
+    } catch (e) {
+      setDiscoverMsg(e.response?.data?.error || 'Sanitize failed');
+    } finally { setSanitizing(false); }
+  };
+
   const removeFlyer = async () => {
     try {
       await api.delete(`/stores/${flyerDelete.store_id}/flyers/${flyerDelete.id}`);
@@ -205,8 +224,14 @@ const StoresFloatPanel = ({ onClose }) => {
                 {candidates.length} pending review
               </span>
             )}
+            <button type="button" onClick={sanitizeAll} disabled={sanitizing}
+              className="ml-auto flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[10px] font-semibold hover:bg-amber-500/25 disabled:opacity-40 transition-colors"
+              title="Re-clean all stored flyers + packets and prune junk they taught MDL">
+              <Sparkles className={`w-3 h-3 ${sanitizing ? 'animate-pulse' : ''}`} />
+              {sanitizing ? 'Cleaning…' : 'Clean data'}
+            </button>
             <button type="button" onClick={discover} disabled={discovering}
-              className="ml-auto flex items-center gap-1 px-2 py-1 rounded-lg bg-violet-500 hover:bg-violet-600 text-white text-[10px] font-semibold disabled:opacity-40 transition-colors"
+              className="flex items-center gap-1 px-2 py-1 rounded-lg bg-violet-500 hover:bg-violet-600 text-white text-[10px] font-semibold disabled:opacity-40 transition-colors"
               title="Probe every store's weekly-ad page and queue finds for review">
               <Radar className={`w-3 h-3 ${discovering ? 'animate-spin' : ''}`} />
               {discovering ? 'Scanning…' : 'Discover ads'}

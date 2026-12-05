@@ -25,15 +25,27 @@ const FETCH_OPTS = {
   maxRedirects: 5,
 };
 
+// Card text merges accessibility labels and prices into names
+// ("Wahl … 9891-100$19.96 Was$24.96", "Current price: $1.59$159").
+// Cut at the first $ (nothing after it is part of the product name),
+// strip retail badge prefixes, then trim punctuation.
 const cleanName = (s) => String(s || '')
   .replace(/\s+/g, ' ')
-  .replace(/^[\s•·*\-–—:|]+|[\s•·*\-–—:|]+$/g, '')
+  .split('$')[0]
+  .replace(/\b(current price|options from|you save|was|now)\b.*$/i, '')
+  .replace(/^(best seller|rollback|clearance|sponsored|popular|new|members? price|only at \w+)[,:\s-]+/i, '')
+  .replace(/^[\s•·*\-–—:|,]+|[\s•·*\-–—:|,]+$/g, '')
   .trim();
 
 const plausibleName = (s) => {
   if (!s || s.length < 3 || s.length > 120) return false;
   if (!/[a-zA-Z]/.test(s)) return false;              // needs letters
-  if (/^(save|sale|was|now|with|card|limit|price|ad|weekly|valid|offer|deal)\b/i.test(s)) return false; // boilerplate
+  // price/boilerplate labels and fragments that leak in as "names"
+  if (/^(save|sale|was|now|with|card|limit|price|ad|weekly|valid|offer|deal|current|options|free|arrives|shipping|you|get|buy|final|through|expires|ends|each|per|only|estimated|reg|regular|when|before|after)\b/i.test(s)) return false;
+  // date fragments ("Sun, Dec 6"), "8.36 per package (estimated)"
+  if (/^(mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i.test(s)) return false;
+  if (/\bper (package|pack|lb|oz|each)\b|\bestimated\b/i.test(s)) return false;
+  if (/\b(current price|options from|you save)\b/i.test(s)) return false;
   if ((s.match(/\d/g) || []).length > s.length / 2) return false; // mostly digits (skus, dates)
   return true;
 };
@@ -231,7 +243,7 @@ const FLIPP_ID_PATTERNS = [
   /flyer_id=["']?(\d{5,})/g,
   /data-flyer-id=["'](\d{5,})/g,
   /flipp\.com\/(?:flyers\/)?(\d{5,})/g,
-  /flyers\/(\d{5,})[/\?"'\s]/g,
+  /flyers\/(\d{5,})[/?"'\s]/g,
 ];
 
 const flippIdsFromHtml = (html) => {
@@ -475,4 +487,34 @@ async function discoverFlyerUrl(store) {
   return null;
 }
 
-module.exports = { scrapeFlyerUrl, discoverFlyerUrl };
+// Stored-item gate — raw item rows ({name, price, category, icon, brand})
+// normalized through the extractor's own rules: name cleaning + junk
+// rejection, price bounds, and dedupe by normalized name (richest row
+// wins). Used by every flyer write path AND by the weekly-ads read path
+// to clean already-saved data on the way out.
+const sanitizeItems = (items, cap = 500) => {
+  const list = Array.isArray(items) ? items : (Array.isArray(items?.items) ? items.items : []);
+  const seen = new Map();
+  for (const it of list) {
+    const name = cleanName(it?.name || it?.item_name || '').slice(0, 160);
+    if (!plausibleName(name)) continue;
+    const p = it?.price != null && it.price !== '' ? parseFloat(it.price) : null;
+    const row = {
+      name,
+      price: Number.isFinite(p) && p > 0 && p < 5000 ? p : null,
+      category: it?.category ? String(it.category).slice(0, 80) : null,
+      icon: it?.icon && /^https?:\/\//i.test(it.icon) ? String(it.icon).slice(0, 500) : null,
+      brand: it?.brand ? String(it.brand).slice(0, 100) : null,
+    };
+    const key = name.toLowerCase();
+    const prev = seen.get(key);
+    if (!prev || (!prev.icon && row.icon) || (prev.price == null && row.price != null)) seen.set(key, row);
+    if (seen.size >= cap) break;
+  }
+  return [...seen.values()];
+};
+
+// Exported so review/teach gates (stores.js cleanFlyerItems, mdlTeach)
+// apply the exact same name rules the extractor does — one definition
+// of "junk" for the whole flyer pipeline.
+module.exports = { scrapeFlyerUrl, discoverFlyerUrl, cleanName, plausibleName, sanitizeItems };

@@ -3,8 +3,8 @@ const db = require('../database/db');
 const { authenticateToken, isAdmin } = require('../middleware/auth');
 const { requireFeature } = require('../middleware/featureAccess');
 const { normName, learnTerm, resolveStore } = require('../services/mdlTerms');
-const { scrapeFlyerUrl, discoverFlyerUrl } = require('../utils/flyerScraper');
-const { teachFlyerItems } = require('../utils/mdlTeach');
+const { scrapeFlyerUrl, discoverFlyerUrl, sanitizeItems } = require('../utils/flyerScraper');
+const { teachFlyerItems, unteachFlyer, pruneFlyerJunk } = require('../utils/mdlTeach');
 
 const router = express.Router();
 
@@ -110,13 +110,16 @@ router.post('/admin/flyers/discover', isAdmin, async (req, res) => {
       try {
         const found = await discoverFlyerUrl(s);
         if (found) {
+          // Sanitize at the door — the packet the admin reviews is already
+          // deduped and free of glued-price/boilerplate junk.
+          const items = cleanFlyerItems(found.items);
           const ins = await db.query(
             `INSERT INTO store_flyer_candidates
                (store_id, flyer_url, items, item_count, source, discovered_url)
              VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-            [s.id, found.url, JSON.stringify(found.items), found.count, found.source, found.url]
+            [s.id, found.url, JSON.stringify(items), items.length, found.source, found.url]
           );
-          results.push({ store_id: s.id, store: s.name || s.store_name, status: 'found', items: found.count, url: found.url, candidate_id: ins.rows[0].id });
+          results.push({ store_id: s.id, store: s.name || s.store_name, status: 'found', items: items.length, url: found.url, candidate_id: ins.rows[0].id });
         } else {
           results.push({ store_id: s.id, store: s.name || s.store_name, status: 'not_found' });
         }
@@ -147,21 +150,11 @@ router.get('/admin/flyers/candidates', isAdmin, async (req, res) => {
   }
 });
 
-// Shared item sanitizer — approve-curated lists and direct flyer entries
-// both normalize to {name, price, category} rows.
-const cleanFlyerItems = (items) => {
-  const list = Array.isArray(items) ? items : (Array.isArray(items?.items) ? items.items : []);
-  return list
-    .map((it) => ({
-      name: String(it?.name || it?.item_name || '').trim().slice(0, 200),
-      price: it?.price != null && it.price !== '' ? parseFloat(it.price) : null,
-      category: it?.category ? String(it.category).slice(0, 80) : null,
-      icon: it?.icon && /^https?:\/\//i.test(it.icon) ? String(it.icon).slice(0, 500) : null,
-      brand: it?.brand ? String(it.brand).slice(0, 100) : null,
-    }))
-    .filter((it) => it.name)
-    .slice(0, 500);
-};
+// Shared item sanitizer — approve-curated lists, discovery packets,
+// rescan merges, and direct flyer entries all normalize through the
+// extractor's own gate (scraped_data must never hold "Current price:
+// $1.59" junk). Lives in flyerScraper so the deals read path can reuse it.
+const cleanFlyerItems = (items) => sanitizeItems(items);
 
 // Admin: approve a candidate — promotes it into store_flyers (live data)
 // and teaches MDL. The admin may send a curated `items` list (per-item
@@ -197,7 +190,7 @@ router.post('/admin/flyers/candidates/:id/approve', isAdmin, async (req, res) =>
     // Fire-and-forget so a teaching hiccup never blocks the approval.
     const storeRow = await db.query('SELECT name, chain FROM store_locations WHERE id = $1', [c.store_id]);
     const storeName = storeRow.rows[0]?.name || storeRow.rows[0]?.chain || null;
-    teachFlyerItems(reviewedItems, storeName)
+    teachFlyerItems(reviewedItems, storeName, ins.rows[0].id)
       .then((taught) => console.log(`[flyer-teach] candidate ${c.id}:`, JSON.stringify(taught)))
       .catch((e) => console.warn('[flyer-teach] failed (non-fatal):', e.message));
 
@@ -252,7 +245,7 @@ router.post('/admin/flyers/:id/rescan', isAdmin, async (req, res) => {
     const merged = [...existing, ...fresh];
     await db.query('UPDATE store_flyers SET scraped_data = $2 WHERE id = $1',
       [flyer.id, JSON.stringify(merged)]);
-    teachFlyerItems(fresh, flyer.store_name || flyer.chain)
+    teachFlyerItems(fresh, flyer.store_name || flyer.chain, flyer.id)
       .catch((e) => console.warn('[flyer-teach] rescan failed (non-fatal):', e.message));
 
     res.json({ added: fresh.length, total: merged.length, source: scraped.source,
@@ -260,6 +253,52 @@ router.post('/admin/flyers/:id/rescan', isAdmin, async (req, res) => {
   } catch (error) {
     console.error('Error rescanning flyer:', error.message);
     res.status(502).json({ error: `Rescan failed: ${error.message}` });
+  }
+});
+
+// Admin: sanitize stored flyer data — re-runs every flyer's scraped_data
+// and every pending candidate's items through the hardened item gate
+// (kills glued-price/boilerplate rows already saved), then prunes the
+// junk they previously taught MDL. One button repairs historical data.
+router.post('/admin/flyers/sanitize', isAdmin, async (req, res) => {
+  try {
+    const flyers = await db.query('SELECT id, scraped_data FROM store_flyers WHERE scraped_data IS NOT NULL');
+    let flyersTouched = 0, flyerItemsDropped = 0;
+    for (const f of flyers.rows) {
+      const wrapped = !Array.isArray(f.scraped_data);
+      const raw = wrapped ? (f.scraped_data?.items || []) : f.scraped_data;
+      const after = cleanFlyerItems(raw);
+      if (after.length !== raw.length) {
+        const payload = wrapped ? { ...f.scraped_data, items: after } : after;
+        await db.query('UPDATE store_flyers SET scraped_data = $2 WHERE id = $1', [f.id, JSON.stringify(payload)]);
+        flyersTouched += 1;
+        flyerItemsDropped += raw.length - after.length;
+      }
+    }
+
+    const cands = await db.query(`SELECT id, items FROM store_flyer_candidates WHERE status = 'pending'`);
+    let candsTouched = 0, candItemsDropped = 0;
+    for (const c of cands.rows) {
+      const wrapped = !Array.isArray(c.items);
+      const raw = wrapped ? (c.items?.items || []) : c.items;
+      const after = cleanFlyerItems(raw);
+      if (after.length !== raw.length) {
+        const payload = wrapped ? { ...c.items, items: after } : after;
+        await db.query('UPDATE store_flyer_candidates SET items = $2, item_count = $3 WHERE id = $1',
+          [c.id, JSON.stringify(payload), after.length]);
+        candsTouched += 1;
+        candItemsDropped += raw.length - after.length;
+      }
+    }
+
+    const pruned = await pruneFlyerJunk();
+    res.json({
+      flyersTouched, flyerItemsDropped, candidatesTouched: candsTouched,
+      candidateItemsDropped: candItemsDropped, mdlPruned: pruned,
+    });
+  } catch (error) {
+    console.error('Error sanitizing flyers:', error);
+    res.status(500).json({ error: 'Sanitize failed' });
   }
 });
 
@@ -304,9 +343,10 @@ router.post('/:storeId/flyers', async (req, res) => {
        cleanItems.length ? JSON.stringify(cleanItems) : null]
     );
 
-    // Direct entry is already human-reviewed — teach MDL the same way.
+    // Direct entry is already human-reviewed — teach MDL the same way,
+    // stamped with the flyer id so deleting it can unteach.
     const sName = await db.query('SELECT name, chain FROM store_locations WHERE id = $1', [storeId]);
-    teachFlyerItems(cleanItems, sName.rows[0]?.name || sName.rows[0]?.chain || null)
+    teachFlyerItems(cleanItems, sName.rows[0]?.name || sName.rows[0]?.chain || null, result.rows[0].id)
       .catch((e) => console.warn('[flyer-teach] failed (non-fatal):', e.message));
 
     res.status(201).json(result.rows[0]);
@@ -331,7 +371,12 @@ router.delete('/:storeId/flyers/:flyerId', async (req, res) => {
       'DELETE FROM store_flyers WHERE id = $1 AND store_id = $2 RETURNING id', [flyerId, storeId]
     );
     if (!result.rows[0]) return res.status(404).json({ error: 'Flyer not found' });
-    res.json({ message: 'Flyer removed' });
+    // Give back what the flyer taught MDL — its price rows, its share of
+    // category learnings, and catalog products nothing else supports.
+    unteachFlyer(parseInt(flyerId, 10))
+      .then((u) => console.log(`[flyer-unteach] flyer ${flyerId}:`, JSON.stringify(u)))
+      .catch(() => {});
+    res.json({ message: 'Flyer removed — its MDL teaching was rolled back' });
   } catch (error) {
     console.error('Error deleting flyer:', error);
     res.status(500).json({ error: 'Failed to delete flyer' });

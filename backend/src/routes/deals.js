@@ -2,6 +2,7 @@ const express = require('express');
 const db = require('../database/db');
 const { authenticateToken } = require('../middleware/auth');
 const { requireFeature } = require('../middleware/featureAccess');
+const { sanitizeItems } = require('../utils/flyerScraper');
 
 const router = express.Router();
 
@@ -300,7 +301,17 @@ router.get('/weekly-ads', async (req, res) => {
        ORDER BY sl.state, sl.name`,
       [states, city]
     );
-    res.json({ flyers: result.rows, prefs });
+    // Sanitize scraped_data on the way out — flyers saved before the
+    // hardened item gate still carry glued-price/boilerplate rows; the
+    // widget should never render "Current price: $1.59$159".
+    const flyers = result.rows.map((f) => {
+      if (!f.scraped_data) return f;
+      const wrapped = !Array.isArray(f.scraped_data);
+      const raw = wrapped ? (f.scraped_data?.items || []) : f.scraped_data;
+      const clean = sanitizeItems(raw);
+      return { ...f, scraped_data: wrapped ? { ...f.scraped_data, items: clean } : clean };
+    });
+    res.json({ flyers, prefs });
   } catch {
     res.status(500).json({ error: 'Failed to load weekly ads' });
   }

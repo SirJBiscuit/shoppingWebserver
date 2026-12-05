@@ -1111,3 +1111,11 @@ release note. No Devin/Windsurf attribution in commits, ever.
 - Published flyers expand to show learned items (icons, prices, categories, source link)
 - /deals/weekly-ads + /for-you: tolerant region matching — state abbrev<->name normalization + case-insensitive city (fixes "OH" vs "Ohio" empty results)
 - DealsWidget: no store match -> first regional ad renders in the ad slot ("near you" badge) instead of hiding behind the collapsed toggle
+
+## Flyer junk fix + MDL teach provenance (unteach on delete)
+- Migration 147: mdl_price_history.flyer_id + store_flyer_taught table — teaching is now reversible per-flyer
+- unteachFlyer(): deleting a flyer removes its price rows, decrements category learnings (drop at zero), deletes catalog products it created that nothing else supports, recalcs averages
+- Shared junk gate: cleanName/plausibleName hardened in flyerScraper (cut names at $, strip "Best seller/Rollback" badges, reject "current price/options from/you save/free shipping/date fragments/per-package estimated"), exported + reused by cleanFlyerItems, mdlTeach, and sanitizeItems
+- sanitizeItems dedupes by normalized name (richest row wins), price bounds 0-5000
+- Discovery packets sanitized at insert; weekly-ads sanitizes scraped_data on read (existing junk stops rendering immediately)
+- POST /stores/admin/flyers/sanitize + "Clean data" button — re-cleans all stored flyers + pending packets, prunes junk products/categories/names previously taught (flyer-sourced evidence only)

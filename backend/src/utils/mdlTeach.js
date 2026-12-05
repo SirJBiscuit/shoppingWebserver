@@ -1,5 +1,6 @@
 const db = require('../database/db');
 const { canonicalizeCategory } = require('./canonicalCategory');
+const { cleanName, plausibleName } = require('./flyerScraper');
 
 /**
  * mdlTeach — turns trusted, admin-reviewed item data into MDL knowledge:
@@ -43,15 +44,8 @@ const learnCategory = async (itemName, category, source = 'usage', baseConfidenc
   }
 };
 
-// Same shape of junk filter the scraper uses — keep it independent so
+// Junk filter is shared with the scraper (flyerScraper.plausibleName) —
 // teaching stays safe even when fed hand-typed items.
-const plausibleName = (s) => {
-  if (!s || s.length < 3 || s.length > 200) return false;
-  if (!/[a-zA-Z]/.test(s)) return false;
-  if (/^(save|sale|was|now|with|card|limit|price|ad|weekly|valid|offer|deal)\b/i.test(s)) return false;
-  if ((s.match(/\d/g) || []).length > s.length / 2) return false;
-  return true;
-};
 
 const slugFor = (name) => {
   const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'product';
@@ -86,13 +80,13 @@ const inferCategory = async (name) => {
   } catch { return null; }
 };
 
-const teachFlyerItems = async (items, storeName) => {
+const teachFlyerItems = async (items, storeName, flyerId = null) => {
   const stats = { products: 0, prices: 0, categories: 0, icons: 0 };
   const store = String(storeName || '').trim() || null;
 
   for (const it of (Array.isArray(items) ? items : [])) {
     try {
-      const name = String(it?.name || it?.item_name || it?.title || '').trim().slice(0, 200);
+      const name = cleanName(String(it?.name || it?.item_name || it?.title || '')).slice(0, 160);
       if (!plausibleName(name)) continue;
       const p = parseFloat(it?.price ?? it?.sale_price);
       const price = Number.isFinite(p) && p > 0 && p < 9999 ? p : null;
@@ -106,6 +100,7 @@ const teachFlyerItems = async (items, storeName) => {
         'SELECT id, icon_image_url FROM product_master_data WHERE lower(product_name) = lower($1)', [name]
       );
       let productId = found.rows[0]?.id;
+      let createdNew = false;
       if (productId) {
         const hadIcon = !!found.rows[0].icon_image_url;
         await db.query(
@@ -130,6 +125,7 @@ const teachFlyerItems = async (items, storeName) => {
           [name, slugFor(name), category, price, store, store ? [store] : null, iconUrl]
         );
         productId = ins.rows[0]?.id;
+        createdNew = !!productId;
         if (!productId) {
           const again = await db.query(
             'SELECT id FROM product_master_data WHERE lower(product_name) = lower($1)', [name]
@@ -140,10 +136,20 @@ const teachFlyerItems = async (items, storeName) => {
         if (iconUrl) stats.icons += 1;
       }
 
+      // Provenance — remember which flyer taught this product/category so
+      // deleting (or sanitizing) the flyer can unteach exactly its share.
+      if (flyerId) {
+        await db.query(
+          `INSERT INTO store_flyer_taught (flyer_id, product_id, normalized_name, category, created_new)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [flyerId, productId || null, name.toLowerCase().replace(/\s+/g, ' '), category, createdNew]
+        ).catch(() => {});
+      }
+
       if (price != null && productId) {
         await db.query(
-          'INSERT INTO mdl_price_history (product_id, price, store, source) VALUES ($1, $2, $3, $4)',
-          [productId, price, store, 'flyer']
+          'INSERT INTO mdl_price_history (product_id, price, store, source, flyer_id) VALUES ($1, $2, $3, $4, $5)',
+          [productId, price, store, 'flyer', flyerId]
         );
         await db.query(
           `UPDATE product_master_data SET
@@ -167,4 +173,123 @@ const teachFlyerItems = async (items, storeName) => {
   return stats;
 };
 
-module.exports = { learnCategory, teachFlyerItems };
+/**
+ * Reverse one flyer's teaching: remove its price rows, give its category
+ * contributions back (times_seen decrement, drop at zero), and delete
+ * products it created that nothing else now supports. Runs when a flyer
+ * is deleted — pre-147 flyers have no provenance so this is a no-op for
+ * them (see pruneFlyerJunk for the legacy path).
+ */
+const unteachFlyer = async (flyerId) => {
+  const stats = { prices: 0, categories: 0, products: 0 };
+  try {
+    const taught = await db.query(
+      'SELECT product_id, normalized_name, category, created_new FROM store_flyer_taught WHERE flyer_id = $1',
+      [flyerId]
+    );
+    if (!taught.rows.length) return stats;
+
+    const priceDel = await db.query('DELETE FROM mdl_price_history WHERE flyer_id = $1', [flyerId]);
+    stats.prices = priceDel.rowCount || 0;
+
+    for (const t of taught.rows) {
+      if (t.category) {
+        try {
+          await db.query(
+            `UPDATE mdl_category_learned SET times_seen = times_seen - 1,
+               confidence = GREATEST(0.3, confidence - 0.02)
+             WHERE normalized_name = $1 AND category = $2 AND source = 'flyer'`,
+            [t.normalized_name, t.category]
+          );
+          const z = await db.query(
+            `DELETE FROM mdl_category_learned WHERE normalized_name = $1 AND category = $2
+               AND source = 'flyer' AND times_seen <= 0`,
+            [t.normalized_name, t.category]
+          );
+          stats.categories += z.rowCount || 0;
+        } catch { /* per-row guard */ }
+      }
+    }
+
+    // Products this flyer created that now have no price evidence left —
+    // the flyer's catalog rows, gone with the flyer.
+    const orphanIds = taught.rows
+      .filter((t) => t.created_new && t.product_id)
+      .map((t) => t.product_id);
+    if (orphanIds.length) {
+      const del = await db.query(
+        `DELETE FROM product_master_data p WHERE p.id = ANY($1::int[])
+           AND NOT EXISTS (SELECT 1 FROM mdl_price_history ph WHERE ph.product_id = p.id)`,
+        [orphanIds]
+      );
+      stats.products = del.rowCount || 0;
+    }
+
+    // Recalculate averages for surviving products this flyer priced.
+    const touched = [...new Set(taught.rows.map((t) => t.product_id).filter(Boolean))];
+    if (touched.length) {
+      await db.query(
+        `UPDATE product_master_data p SET
+           average_price = (SELECT AVG(price) FROM mdl_price_history WHERE product_id = p.id),
+           last_price_update = CURRENT_TIMESTAMP
+         WHERE p.id = ANY($1::int[])`,
+        [touched]
+      );
+    }
+
+    await db.query('DELETE FROM store_flyer_taught WHERE flyer_id = $1', [flyerId]);
+  } catch (e) {
+    console.warn('unteachFlyer failed (non-fatal):', e.message);
+  }
+  return stats;
+};
+
+/**
+ * Legacy cleanup for flyer junk taught BEFORE provenance existed:
+ * purge product/category/name rows whose names fail the shared junk
+ * filter, but only when their only price evidence is flyer-sourced
+ * (manually curated products are never touched).
+ */
+const pruneFlyerJunk = async () => {
+  const stats = { products: 0, categories: 0, names: 0 };
+  try {
+    const prods = await db.query(
+      `SELECT p.id, p.product_name FROM product_master_data p
+       WHERE EXISTS (SELECT 1 FROM mdl_price_history ph
+                     WHERE ph.product_id = p.id AND ph.source = 'flyer')
+         AND NOT EXISTS (SELECT 1 FROM mdl_price_history ph2
+                         WHERE ph2.product_id = p.id AND ph2.source <> 'flyer')`
+    );
+    const junkIds = prods.rows.filter((r) => !plausibleName(cleanName(r.product_name))).map((r) => r.id);
+    if (junkIds.length) {
+      const del = await db.query('DELETE FROM product_master_data WHERE id = ANY($1::int[])', [junkIds]);
+      stats.products = del.rowCount || 0; // price history + variants cascade
+    }
+
+    const cats = await db.query(`SELECT normalized_name, category FROM mdl_category_learned WHERE source = 'flyer'`);
+    for (const r of cats.rows) {
+      if (plausibleName(cleanName(r.normalized_name))) continue;
+      try {
+        const d = await db.query(
+          'DELETE FROM mdl_category_learned WHERE normalized_name = $1 AND category = $2',
+          [r.normalized_name, r.category]
+        );
+        stats.categories += d.rowCount || 0;
+      } catch { /* per-row guard */ }
+    }
+
+    const names = await db.query(
+      `SELECT normalized_name FROM mdl_item_names WHERE is_trained = true`
+    );
+    const junkNames = names.rows.filter((r) => !plausibleName(cleanName(r.normalized_name))).map((r) => r.normalized_name);
+    if (junkNames.length) {
+      const d = await db.query('DELETE FROM mdl_item_names WHERE normalized_name = ANY($1::text[])', [junkNames]);
+      stats.names = d.rowCount || 0;
+    }
+  } catch (e) {
+    console.warn('pruneFlyerJunk failed (non-fatal):', e.message);
+  }
+  return stats;
+};
+
+module.exports = { learnCategory, teachFlyerItems, unteachFlyer, pruneFlyerJunk };
