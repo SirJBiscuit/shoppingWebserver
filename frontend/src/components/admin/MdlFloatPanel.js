@@ -1,7 +1,8 @@
 import { useRef, useState, useEffect, useCallback } from 'react';
 import { motion } from 'framer-motion';
-import { Brain, X, Minus, Check, Ban, Trash2, RefreshCw, Store, GitMerge, Pencil, Sparkles, Image as ImageIcon } from 'lucide-react';
+import { Brain, X, Minus, Check, Ban, Trash2, RefreshCw, Store, GitMerge, Pencil, Sparkles, Image as ImageIcon, Package } from 'lucide-react';
 import PanelSwitcher from './PanelSwitcher';
+import MDLProductsPanel from './MDLProductsPanel';
 import { Portal } from '../../utils/autoPlacement';
 import api from '../../services/api';
 import ConfirmModal from '../../limbo/modals/ConfirmModal';
@@ -27,7 +28,7 @@ const STATUS_META = {
 const MdlFloatPanel = ({ onClose }) => {
   const [pos, setPos] = useState(null);
   const [minimized, setMinimized] = useState(false);
-  const [view, setView] = useState('terms'); // terms | stores | icons
+  const [view, setView] = useState('terms'); // terms | stores | icons | products
   const [status, setStatus] = useState('pending');
   const [kind, setKind] = useState('');
   const [terms, setTerms] = useState(null);
@@ -39,6 +40,7 @@ const MdlFloatPanel = ({ onClose }) => {
   const drag = useRef(null);
 
   const load = useCallback(async () => {
+    if (view === 'products') return; // MDLProductsPanel loads itself
     if (view === 'stores') {
       try {
         const { data } = await api.get('/mdl/admin/stores');
@@ -170,8 +172,8 @@ const MdlFloatPanel = ({ onClose }) => {
         transition={{ duration: 0.15 }}
         className="fixed z-[80] flex flex-col bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-2xl shadow-2xl overflow-hidden"
         style={pos
-          ? { left: pos.x, top: pos.y, width: 'min(560px, calc(100vw - 24px))', height: minimized ? 'auto' : 'min(600px, calc(100vh - 24px))' }
-          : { right: 56, top: 12, width: 'min(560px, calc(100vw - 72px))', height: minimized ? 'auto' : 'min(600px, calc(100vh - 24px))' }}
+          ? { left: pos.x, top: pos.y, width: view === 'products' ? 'min(1020px, calc(100vw - 24px))' : 'min(560px, calc(100vw - 24px))', height: minimized ? 'auto' : 'min(600px, calc(100vh - 24px))' }
+          : { right: 56, top: 12, width: view === 'products' ? 'min(1020px, calc(100vw - 72px))' : 'min(560px, calc(100vw - 72px))', height: minimized ? 'auto' : 'min(600px, calc(100vh - 24px))' }}
       >
         {/* Title bar — drag handle */}
         <div
@@ -184,6 +186,7 @@ const MdlFloatPanel = ({ onClose }) => {
             {view === 'terms' && 'learned vocabulary — approve to go global'}
             {view === 'stores' && 'store locations — dedupe & merge'}
             {view === 'icons' && 'donated icons — approve to share with everyone'}
+            {view === 'products' && 'product catalog — browse, edit & price'}
           </span>
           <div className="flex-1" />
           <PanelSwitcher currentId="mdl" />
@@ -204,7 +207,7 @@ const MdlFloatPanel = ({ onClose }) => {
           <div className="flex-1 min-h-0 flex flex-col">
             {/* View switch — learned terms vs store locations */}
             <div className="flex gap-1 px-3 pt-2 shrink-0">
-              {[['terms', 'Terms', Brain], ['stores', 'Stores', Store], ['icons', 'Icons', ImageIcon]].map(([v, lbl, Ic]) => (
+              {[['terms', 'Terms', Brain], ['stores', 'Stores', Store], ['icons', 'Icons', ImageIcon], ['products', 'Products', Package]].map(([v, lbl, Ic]) => (
                 <button key={v} type="button" onClick={() => setView(v)}
                   className={`flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-lg font-medium ${view === v ? 'bg-violet-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}>
                   <Ic className="w-3 h-3" />{lbl}
@@ -385,6 +388,11 @@ const MdlFloatPanel = ({ onClose }) => {
                   {icons && !icons.length && <p className="text-sm text-slate-500 text-center py-10">No {status} shared icons</p>}
                   {icons === null && <p className="text-sm text-slate-500 text-center py-10">Loading…</p>}
                 </>
+              )}
+              {view === 'products' && (
+                <div className="p-3">
+                  <MDLProductsPanel />
+                </div>
               )}
             </div>
           </div>

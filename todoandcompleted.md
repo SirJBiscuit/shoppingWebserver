@@ -1083,3 +1083,8 @@ release note. No Devin/Windsurf attribution in commits, ever.
 - feature-map: subtle 'popular' dot on your 3 most-opened pages in the sidebar
 - error-watch: errorReporter attaches the last tracked action to crash reports only when enabled
 - beta-cohort: AdminMDL gets a cohort share-of-activity strip when enabled
+
+## MDL products tab in the MDL float panel
+- MdlFloatPanel gains a Products tab embedding the full MDLProductsPanel (browse/search/edit/prices/variants/backup)
+- Panel widens to 1020px while Products is active, returns to 560px for terms/stores/icons
+- Registry "Learned vocabulary & products" description now accurate
