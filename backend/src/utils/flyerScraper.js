@@ -107,10 +107,111 @@ const textItems = ($, out) => {
   });
 };
 
+// --- Strategy: embedded JSON blobs --------------------------------------
+// Most chain ad pages are React/Next apps whose deal data never renders as
+// plain HTML — it's serialized into script blobs (__NEXT_DATA__,
+// application/json islands, window.__FOO__ = {...}). Walking those blobs
+// for name+price objects extracts far more than text-regex when present.
+const NAME_KEYS = ['name', 'title', 'itemName', 'item_name', 'productName', 'displayName', 'shortDescription', 'description'];
+const PRICE_KEYS = ['price', 'salePrice', 'sale_price', 'currentPrice', 'promoPrice', 'offerPrice', 'regularPrice', 'unitPrice', 'amount', 'value', 'priceValue'];
+
+const sanePrice = (v) => {
+  const n = parseFloat(v);
+  return Number.isFinite(n) && n > 0 && n < 9999 ? n : null;
+};
+const priceFrom = (v) => {
+  const n = sanePrice(v);
+  if (n != null) return n;
+  if (v && typeof v === 'object') {
+    for (const k of ['value', 'amount', 'price', 'current', 'sale', 'regular', 'lowPrice', 'min']) {
+      const p = sanePrice(v[k]);
+      if (p != null) return p;
+    }
+  }
+  return null;
+};
+
+const walkBlob = (node, out, budget) => {
+  if (budget.n <= 0 || !node || typeof node !== 'object') return;
+  budget.n -= 1;
+  if (Array.isArray(node)) { node.forEach((c) => walkBlob(c, out, budget)); return; }
+  let name = null;
+  for (const k of NAME_KEYS) { if (typeof node[k] === 'string' && node[k]) { name = node[k]; break; } }
+  let price = null;
+  for (const k of PRICE_KEYS) { const p = priceFrom(node[k]); if (p != null) { price = p; break; } }
+  if (name && price != null) {
+    const cat = typeof node.category === 'string' ? node.category : (node.category?.name || node.department || null);
+    push(out, name, price, cat);
+  }
+  for (const v of Object.values(node)) {
+    if (v && typeof v === 'object') walkBlob(v, out, budget);
+  }
+};
+
+const jsonBlobItems = ($, out) => {
+  const budget = { n: 150000 }; // node cap — ad pages embed whole app state
+  const tryWalk = (txt) => {
+    if (!txt || txt.length > 3_000_000) return;
+    try { walkBlob(JSON.parse(txt), out, budget); } catch { /* not JSON */ }
+  };
+  $('script#__NEXT_DATA__, script[type="application/json"]').each((_, el) => {
+    tryWalk($(el).html());
+  });
+  // window.__INITIAL_STATE__ = {...}; — assignment at top level of a script
+  $('script:not([src]):not([type="application/ld+json"]):not([type="application/json"])').each((_, el) => {
+    const t = ($(el).html() || '').trim();
+    if (t.length < 50 || t.length > 2_000_000 || !t.includes('=')) return;
+    const m = t.match(/(?:window\.)?__[A-Z0-9_]+__\s*=\s*(\{[\s\S]+\})\s*;?\s*$/);
+    if (m) tryWalk(m[1].replace(/;+\s*$/, ''));
+  });
+};
+
+// --- Strategy: price-only element + adjacent name -----------------------
+// Ad cards render "Organic Milk" and "$3.99" as sibling leaves — the
+// line-regex misses them because price and name never share a text node.
+// Find leaf elements whose ENTIRE text is a price, then take the closest
+// sibling/parent text as the name.
+const PRICE_ONLY = /^\s*\$?\s*\d{1,3}(?:\.\d{1,2})?\s*(?:each|ea|\/lb)?\s*$|^\d{1,2}\s*\/\s*\$\d{1,3}(?:\.\d{1,2})?$/i;
+
+const pairedItems = ($, out) => {
+  $('span, div, p, li, td, h3, h4, h5').each((_, el) => {
+    const $el = $(el);
+    if ($el.children().length > 0) return; // leaf only
+    const raw = $el.text().replace(/\s+/g, ' ').trim();
+    if (!PRICE_ONLY.test(raw)) return;
+    let price = null;
+    const multi = raw.match(/(\d{1,2})\s*\/\s*\$(\d{1,3}(?:\.\d{1,2})?)/);
+    if (multi) price = (parseFloat(multi[2]) / parseFloat(multi[1])).toFixed(2);
+    else {
+      const dm = raw.match(/\d{1,3}(?:\.\d{1,2})?/);
+      if (dm) price = dm[0];
+    }
+    if (!price) return;
+    // nearest name: previous element siblings, then parent's own text,
+    // then the parent's previous sibling (card title above price row).
+    let name = '';
+    let sib = el.prev;
+    for (let hops = 0; sib && hops < 4 && !name; hops += 1) {
+      const t = $(sib).text().replace(/\s+/g, ' ').trim();
+      if (plausibleName(t)) name = t;
+      sib = sib.prev;
+    }
+    if (!name) {
+      const ownText = $el.parent().clone().children().remove().end().text().replace(/\s+/g, ' ').trim();
+      if (plausibleName(ownText)) name = ownText;
+    }
+    if (!name) {
+      const pt = $el.parent().prev().text().replace(/\s+/g, ' ').trim();
+      if (plausibleName(pt)) name = pt;
+    }
+    if (name) push(out, name, price);
+  });
+};
+
 /**
  * Scrape a weekly-ad page for sale-item candidates.
  * @param {string} url - flyer page URL
- * @returns {{items: Array, source: 'jsonld'|'text'|'none', elapsedMs: number}}
+ * @returns {{items: Array, source: 'jsonld'|'jsonblob'|'text'|'none', elapsedMs: number}}
  */
 async function scrapeFlyerUrl(url) {
   const started = Date.now();
@@ -119,13 +220,18 @@ async function scrapeFlyerUrl(url) {
 
   const out = new Map();
   ldItems($, out);
-  const source = out.size ? 'jsonld' : 'text';
-  if (!out.size) textItems($, out);
+  let source = out.size ? 'jsonld' : 'none';
+  if (!out.size) { jsonBlobItems($, out); if (out.size) source = 'jsonblob'; }
+  if (!out.size) {
+    textItems($, out);
+    pairedItems($, out);
+    if (out.size) source = 'text';
+  }
 
   return {
     items: Array.from(out.values()).slice(0, 300),
     count: out.size,
-    source: out.size ? source : 'none',
+    source,
     elapsedMs: Date.now() - started,
   };
 }

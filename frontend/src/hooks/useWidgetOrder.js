@@ -80,11 +80,22 @@ const useWidgetOrder = () => {
   // Merge a saved order with the defaults — saved ids first (in saved
   // order), then any default ids the save doesn't know about (new
   // widgets appended at the end), unknown saved ids dropped.
-  const orderedIds = useCallback((groupId, defaultIds) => {
+  // `universe` widens the filter set beyond defaultIds so widgets moved
+  // in from another zone (cross-column drag) survive the merge instead
+  // of being filtered out on the next render.
+  const orderedIds = useCallback((groupId, defaultIds, universe = null) => {
     const saved = Array.isArray(orderMap[groupId]) ? orderMap[groupId] : null;
     if (!saved) return defaultIds;
-    const merged = saved.filter((id) => defaultIds.includes(id));
-    defaultIds.forEach((id) => { if (!merged.includes(id)) merged.push(id); });
+    const known = universe || defaultIds;
+    const merged = saved.filter((id) => known.includes(id));
+    // A default id that's explicitly saved in a DIFFERENT group (user moved
+    // it to the other column) stays there — don't re-append it here.
+    const claimedElsewhere = (id) => Object.keys(orderMap).some((k) =>
+      k !== groupId && k !== '_locks' && k !== '_meta'
+      && Array.isArray(orderMap[k]) && orderMap[k].includes(id));
+    defaultIds.forEach((id) => {
+      if (!merged.includes(id) && !claimedElsewhere(id)) merged.push(id);
+    });
     return merged;
   }, [orderMap]);
 

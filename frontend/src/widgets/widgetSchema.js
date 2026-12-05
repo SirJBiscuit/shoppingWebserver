@@ -19,13 +19,14 @@
  *             and the widget reads them via useWidgetSettings(id).
  */
 export const WIDGETS = [
-  { id: 'admin-live-stats', label: 'Live Stats', zone: 'main', adminOnly: true },
-  { id: 'add-items', label: 'Add Items', zone: 'main' },
-  { id: 'list-recipes', label: 'List Recipes', zone: 'main' },
+  { id: 'admin-live-stats', label: 'Live Stats', zone: 'main', adminOnly: true, desc: 'Realtime server + user activity strip for admins.' },
+  { id: 'add-items', label: 'Add Items', zone: 'main', desc: 'Item entry form, shortcuts, and quick-add chips.' },
+  { id: 'list-recipes', label: 'List Recipes', zone: 'main', desc: 'Recipe ideas built from what\'s on your list.' },
   {
     id: 'looking-for-next',
     label: 'Looking for Next',
     zone: 'main',
+    desc: 'Big next-item card with aisle hints and quick price entry.',
     settings: [
       { key: 'priceWidgetEnabled', label: 'Quick Price entry widget', type: 'toggle', default: true },
       { key: 'priceWidgetSize', label: 'Price widget size', type: 'select', default: 'default', options: [
@@ -36,18 +37,19 @@ export const WIDGETS = [
       { key: 'priceControlsAutoHide', label: 'Auto-hide price controls (show on tap)', type: 'toggle', default: false },
     ],
   },
-  { id: 'smart-suggestions', label: 'Smart Suggestions', zone: 'main' },
-  { id: 'item-search', label: 'Item Search', zone: 'main' },
-  { id: 'item-list', label: 'Shopping List', zone: 'main' },
-  { id: 'list-actions', label: 'Trip Actions', zone: 'main' },
-  { id: 'animated-cart', label: 'Shopping Cart', zone: 'sidebar' },
-  { id: 'budget-tracker', label: 'Budget Tracker', zone: 'sidebar' },
-  { id: 'leveling', label: 'Leveling', zone: 'sidebar' },
-  { id: 'pantry-quick-view', label: 'Home Inventory', zone: 'sidebar' },
+  { id: 'smart-suggestions', label: 'Smart Suggestions', zone: 'main', desc: 'Learned item suggestions based on your habits.' },
+  { id: 'item-search', label: 'Item Search', zone: 'main', desc: 'Filter the current list as you type.' },
+  { id: 'item-list', label: 'Shopping List', zone: 'main', desc: 'The active shopping list with swipe actions.' },
+  { id: 'list-actions', label: 'Trip Actions', zone: 'main', desc: 'Trip wrap-up, share, and list management buttons.' },
+  { id: 'animated-cart', label: 'Shopping Cart', zone: 'sidebar', desc: 'Animated cart that fills as you check items off.' },
+  { id: 'budget-tracker', label: 'Budget Tracker', zone: 'sidebar', desc: 'Running total vs. your trip budget.' },
+  { id: 'leveling', label: 'Leveling', zone: 'sidebar', desc: 'XP, levels, and streaks from shopping activity.' },
+  { id: 'pantry-quick-view', label: 'Home Inventory', zone: 'sidebar', desc: 'Peek at home inventory without leaving the list.' },
   {
     id: 'deals',
     label: 'Deals & Weekly Ads',
     zone: 'sidebar',
+    desc: 'Local deals and your store\'s weekly ad, ranked by what you look at.',
     settings: [
       { key: 'state', label: 'Your state (e.g. OH)', type: 'text', default: '' },
       { key: 'city', label: 'Your city', type: 'text', default: '' },
@@ -63,6 +65,7 @@ export const WIDGETS = [
     label: 'World Time',
     zone: 'sidebar',
     adminOnly: true,
+    desc: 'Side-by-side clocks for you and a friend in another timezone.',
     settings: [
       { key: 'friendName', label: 'Their name', type: 'text', default: 'Friend' },
       { key: 'myName', label: 'Your name', type: 'text', default: 'You' },

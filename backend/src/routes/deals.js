@@ -246,6 +246,11 @@ router.put('/preferences', async (req, res) => {
 router.get('/weekly-ads', async (req, res) => {
   try {
     const prefs = await dealPrefs(req.user.userId || req.user.id);
+    // Widget settings send state/city as query params — honor them over
+    // saved prefs so the settings gear takes effect instantly, and treat
+    // the prefs row as the fallback default for callers that send none.
+    const state = (req.query.state !== undefined ? req.query.state : prefs.state) || null;
+    const city = (req.query.city !== undefined ? req.query.city : prefs.city) || null;
     const result = await db.query(
       `SELECT f.*, sl.name AS store_name, sl.city, sl.state, sl.chain,
               (SELECT COUNT(*) FROM store_deals sd
@@ -265,7 +270,7 @@ router.get('/weekly-ads', async (req, res) => {
          AND ($1::text IS NULL OR sl.state = $1)
          AND ($2::text IS NULL OR sl.city = $2)
        ORDER BY sl.state, sl.name`,
-      [prefs.state || null, prefs.city || null]
+      [state, city]
     );
     res.json({ flyers: result.rows, prefs });
   } catch {
@@ -280,13 +285,16 @@ router.get('/for-you', async (req, res) => {
     const userId = req.user.userId || req.user.id;
     const [prefs, boosts] = await Promise.all([dealPrefs(userId), dealViewBoosts(userId)]);
     const followed = new Set((prefs.store_ids || []).map(Number));
+    const state = (req.query.state !== undefined ? req.query.state : prefs.state) || null;
+    const city = (req.query.city !== undefined ? req.query.city : prefs.city) || null;
     const result = await db.query(
       `SELECT sd.*, sl.name AS store_name, sl.city, sl.state, sl.chain
        FROM store_deals sd JOIN store_locations sl ON sl.id = sd.store_id
        WHERE sd.valid_until > NOW()
          AND ($1::text IS NULL OR sl.state = $1)
+         AND ($2::text IS NULL OR sl.city = $2)
        ORDER BY sd.savings DESC NULLS LAST LIMIT 300`,
-      [prefs.state || null]
+      [state, city]
     );
     const deals = result.rows.map((d) => ({
       ...d,

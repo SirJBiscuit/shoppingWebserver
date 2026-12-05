@@ -86,8 +86,9 @@ import HidableWidget from '../components/HidableWidget';
 import AdminStatsStrip from '../components/admin/AdminStatsStrip';
 import useHiddenWidgets from '../hooks/useHiddenWidgets';
 import useWidgetOrder from '../hooks/useWidgetOrder';
-import { zoneDefaults, widgetLabels, widgetById } from '../widgets/widgetSchema';
+import { WIDGETS, zoneDefaults, widgetLabels, widgetById } from '../widgets/widgetSchema';
 import WidgetSettingsButton from '../components/widgets/WidgetSettingsButton';
+import WidgetDrawer from '../components/widgets/WidgetDrawer';
 import WorldTimeWidget from '../components/widgets/WorldTimeWidget';
 import DealsWidget from '../components/widgets/DealsWidget';
 import { trackWidget, track } from '../services/learning';
@@ -109,6 +110,7 @@ import { Portal } from '../utils/autoPlacement';
 // settings schema). Adding a widget = one registry entry + a render case.
 const DEFAULT_MAIN_WIDGETS = zoneDefaults('main');
 const DEFAULT_SIDEBAR_WIDGETS = zoneDefaults('sidebar');
+const ALL_WIDGET_IDS = WIDGETS.map((w) => w.id);
 const WIDGET_LABELS = widgetLabels();
 
 // DraggableWidget — one RBD <Draggable> per widget. The drag is
@@ -167,10 +169,11 @@ const Dashboard = () => {
   const { optimizationMode, toggleOptimization } = useOptimization();
   const { isEditorActive, toggleEditor, selectWidget, selectedWidget, widgetProperties } = useEditor();
   const { hasFeature } = useFeatureFlags();
-  const { isHidden, hide, unhide } = useHiddenWidgets();
-  const { orderedIds: widgetOrder, reorder: reorderWidgets, isLocked: widgetLocked, toggleLock: toggleWidgetLock } = useWidgetOrder();
-  const sidebarOrder = widgetOrder('dashboard-sidebar', DEFAULT_SIDEBAR_WIDGETS);
-  const mainOrder = widgetOrder('dashboard-main', DEFAULT_MAIN_WIDGETS);
+  const { isHidden, hide, unhide, unhideAll } = useHiddenWidgets();
+  const { orderedIds: widgetOrder, reorder: reorderWidgets, resetOrder: resetWidgetOrder, isLocked: widgetLocked, toggleLock: toggleWidgetLock } = useWidgetOrder();
+  const sidebarOrder = widgetOrder('dashboard-sidebar', DEFAULT_SIDEBAR_WIDGETS, ALL_WIDGET_IDS);
+  const mainOrder = widgetOrder('dashboard-main', DEFAULT_MAIN_WIDGETS, ALL_WIDGET_IDS);
+  const [widgetDrawerOpen, setWidgetDrawerOpen] = useState(false);
   const addItemsChips = widgetOrder('additems-chips', [
     'shortcuts',
     ...(hasFeature('price_learning') ? ['learn-prices'] : []),
@@ -199,6 +202,7 @@ const Dashboard = () => {
         } }),
         oiRow({ label: 'Refresh lists', onClick: () => dashboardRefreshRef.current?.() }),
         oiRow({ label: 'Open notepad', onClick: () => openNotepad() }),
+        oiRow({ label: 'Manage widgets', hint: 'show/hide, zones', onClick: () => setWidgetDrawerOpen(true) }),
         oiSub('Tools', null, [
           oiRow({ label: 'Share list', onClick: () => setShowShare(true) }),
         ]),
@@ -1952,6 +1956,36 @@ const Dashboard = () => {
     trackWidget(wid, 'move', { dir, from: zone, to: dstZone });
   };
 
+  // Widget drawer actions — zone hop (or place a widget that lives in
+  // neither column yet), scroll-to, and full layout reset.
+  const moveToZone = (wid) => {
+    const inSidebar = sidebarOrder.includes(wid);
+    const inMain = mainOrder.includes(wid);
+    if (!inSidebar && !inMain) {
+      reorderWidgets('dashboard-sidebar', [...sidebarOrder, wid]);
+      trackWidget(wid, 'move', { dir: 'place', to: 'dashboard-sidebar' });
+      return;
+    }
+    moveWidget(wid, inSidebar ? 'left' : 'right');
+  };
+
+  const locateWidget = (wid) => {
+    if (isHidden(wid)) unhide(wid);
+    setWidgetDrawerOpen(false);
+    requestAnimationFrame(() => {
+      document.querySelector(`[data-hidable-widget="${wid}"]`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  };
+
+  const resetLayout = () => {
+    confirm('Reset widget layout to default and unhide all widgets?', () => {
+      resetWidgetOrder('dashboard-main');
+      resetWidgetOrder('dashboard-sidebar');
+      unhideAll();
+    }, null, 'Reset Layout');
+  };
+
   // Which arrows a widget's move pad should enable.
   const movesFor = (wid) => {
     const inSidebar = sidebarWidgets.includes(wid);
@@ -2771,6 +2805,16 @@ const Dashboard = () => {
               {/* Console Viewer (for debugging on tablets) — gated */}
               {hasFeature('console_viewer') && <ConsoleViewer />}
               
+              {/* Widget picker — browse/show/hide/rezone every widget */}
+              <button
+                onClick={() => setWidgetDrawerOpen(true)}
+                className="flex items-center space-x-1 sm:space-x-2 px-2 sm:px-3 py-1.5 sm:py-2 rounded-lg text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 transition-all duration-200"
+                title="Manage widgets"
+              >
+                <Grid className="w-4 h-4 sm:w-5 sm:h-5" />
+                <span className="hidden md:inline font-medium text-sm">Widgets</span>
+              </button>
+
               {/* Optimization Mode Toggle */}
               <button
                 onClick={toggleOptimization}
@@ -3130,6 +3174,21 @@ const Dashboard = () => {
               </DragDropContext>
             </div>
           </main>
+
+      {/* Widget picker drawer — all registered widgets, zone + visibility */}
+      <WidgetDrawer
+        open={widgetDrawerOpen}
+        onClose={() => setWidgetDrawerOpen(false)}
+        mainIds={mainOrder}
+        sidebarIds={sidebarOrder}
+        isHidden={isHidden}
+        hide={hide}
+        unhide={unhide}
+        isAvailable={isWidgetAvailable}
+        moveToZone={moveToZone}
+        onResetLayout={resetLayout}
+        onLocate={locateWidget}
+      />
 
       {/* Share List Modal */}
       <ShareList

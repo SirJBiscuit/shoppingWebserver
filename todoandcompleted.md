@@ -1047,3 +1047,13 @@ release note. No Devin/Windsurf attribution in commits, ever.
 - /api/zones CRUD + /v/* variant endpoints (admin-only router)
 - AdminZoneLayer: draw zones by dragging (pointer events = touch ok), move/resize/overlap, colors+notes editor, LIVE apply-layout zones translate captured elements; Variants tab = save snapshot, live preview toggle, favorite star, learning pick banner
 - Rail: Frame 'Layout zones' tool; all zone/variant actions tracked as learning events; digest gains 'Learning pick' variant hint (tolerant of missing table)
+
+## Zone capture fix
+- LIVE zones now capture outermost fully-contained elements (whole cards move as one block, not just inner buttons) + re-capture live DOM on every drag start
+
+## Widget drawer/picker + deals setup fix + scraper upgrades
+- WidgetDrawer (header "Widgets" button + right-click "Manage widgets"): every registered widget grouped by column — show/hide, hop columns, locate; "Reset layout & unhide all"; per-widget desc in widgetSchema; widget.drawer.* learning events
+- Cross-zone bug fixed: useWidgetOrder gained a `universe` filter + "claimed elsewhere" check — widgets dragged/hopped to the other column now actually stay there (saved ids were filtered to zone defaults before)
+- Deals setup fix: widget state/city now syncs both ways with user_deals_prefs (seed on mount, debounced merge-safe PUT on change — store_ids preserved); /for-you + /weekly-ads honor state/city query params the widget already sent (backend ignored them before — the gear did nothing)
+- First-run setup card in DealsWidget when no region saved anywhere
+- flyerScraper: new embedded-JSON strategy (__NEXT_DATA__, application/json islands, window.__X__ blobs — deep-walks for name+price objects, 150k node cap) + price-pair strategy (price-only leaf element + sibling/parent name); sources now report 'jsonblob' too

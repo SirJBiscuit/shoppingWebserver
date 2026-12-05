@@ -58,7 +58,7 @@ const parseAdItems = (raw) => {
 };
 
 const DealsWidget = ({ listStoreName, listItemNames, onQuickAdd }) => {
-  const { values } = useWidgetSettings('deals');
+  const { values, setSetting } = useWidgetSettings('deals');
   const { user } = useAuth();
   const canDiagnose = !!(user?.is_admin || user?.is_beta_tester);
   const [deals, setDeals] = useState([]);
@@ -71,7 +71,44 @@ const DealsWidget = ({ listStoreName, listItemNames, onQuickAdd }) => {
   const [adOpen, setAdOpen] = useState(true);
   const [adQuery, setAdQuery] = useState('');
   const [addedNames, setAddedNames] = useState(() => new Set());
+  const [setupState, setSetupState] = useState('');
+  const [setupCity, setSetupCity] = useState('');
+  const [prefsReady, setPrefsReady] = useState(false);
   const viewed = useRef(new Set());
+  const lastSynced = useRef(null);
+
+  // Widget settings and user_deals_prefs are two stores for the same
+  // thing — the backend filters /for-you + /weekly-ads off the prefs row.
+  // Seed the widget's state/city from prefs on mount, then push widget
+  // edits back to prefs (debounced, merge-safe so store_ids survive).
+  useEffect(() => {
+    let alive = true;
+    api.get('/deals/preferences').then(({ data }) => {
+      if (!alive) return;
+      if (!values.state && data.state) setSetting('state', data.state);
+      if (!values.city && data.city) setSetting('city', data.city);
+      lastSynced.current = `${data.state || ''}|${data.city || ''}`;
+      setPrefsReady(true);
+    }).catch(() => { setPrefsReady(true); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!prefsReady) return undefined;
+    const sig = `${values.state || ''}|${values.city || ''}`;
+    if (sig === lastSynced.current) return undefined;
+    const t = setTimeout(() => {
+      lastSynced.current = sig;
+      api.get('/deals/preferences').then(({ data }) => api.put('/deals/preferences', {
+        region: data.region || null,
+        state: values.state || '',
+        city: values.city || '',
+        storeIds: data.store_ids || [],
+      })).catch(() => {});
+    }, 700);
+    return () => clearTimeout(t);
+  }, [values.state, values.city]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -79,10 +116,11 @@ const DealsWidget = ({ listStoreName, listItemNames, onQuickAdd }) => {
     try {
       const params = {};
       if (values.state) params.state = values.state;
+      if (values.city) params.city = values.city;
       const [fy, ads] = await Promise.all([
         api.get('/deals/for-you', { params }).catch(() => ({ data: { deals: [] } })),
         values.showAds === false ? Promise.resolve({ data: { flyers: [] } })
-          : api.get('/deals/weekly-ads').catch((e) => {
+          : api.get('/deals/weekly-ads', { params }).catch((e) => {
             setAdsError(e.response?.data?.error || 'Weekly ads failed to load');
             return { data: { flyers: [] } };
           }),
@@ -93,7 +131,7 @@ const DealsWidget = ({ listStoreName, listItemNames, onQuickAdd }) => {
     } finally {
       setLoading(false);
     }
-  }, [values.state, values.showAds, values.maxDeals]);
+  }, [values.state, values.city, values.showAds, values.maxDeals]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -176,6 +214,37 @@ const DealsWidget = ({ listStoreName, listItemNames, onQuickAdd }) => {
       {(values.state || values.city) && (
         <div className="flex items-center gap-1 text-[10px] text-gray-400 mb-2">
           <MapPin className="w-3 h-3" /> {[values.city, values.state].filter(Boolean).join(', ')}
+        </div>
+      )}
+
+      {/* First-run setup — no region saved anywhere yet. Saving writes the
+          widget settings AND user_deals_prefs so both endpoints scope. */}
+      {prefsReady && !values.state && !values.city && (
+        <div className="mb-3 rounded-lg border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/60 dark:bg-emerald-900/10 p-3">
+          <div className="text-xs font-semibold text-gray-800 dark:text-gray-100 mb-1">Where do you shop?</div>
+          <div className="text-[10px] text-gray-500 dark:text-gray-400 mb-2">Set your state (and city) so deals and weekly ads are local to you.</div>
+          <div className="flex gap-1.5">
+            <input
+              type="text" value={setupCity} onChange={(e) => setSetupCity(e.target.value)}
+              placeholder="City" maxLength={60}
+              className="flex-1 min-w-0 px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 focus:border-emerald-500 focus:outline-none"
+            />
+            <input
+              type="text" value={setupState} onChange={(e) => setSetupState(e.target.value.toUpperCase().slice(0, 2))}
+              placeholder="ST" maxLength={2}
+              className="w-12 px-2 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 text-center uppercase focus:border-emerald-500 focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={!setupState.trim()}
+              onClick={() => {
+                setSetting('state', setupState.trim());
+                setSetting('city', setupCity.trim());
+                trackWidget('deals', 'setup.save', { hasCity: !!setupCity.trim() });
+              }}
+              className="px-3 py-1.5 rounded-full text-xs font-semibold text-white bg-gradient-to-r from-emerald-500 to-teal-600 shadow-sm disabled:opacity-40 hover:scale-105 active:scale-95 transition-transform"
+            >Save</button>
+          </div>
         </div>
       )}
 
