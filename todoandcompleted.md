@@ -1094,3 +1094,10 @@ release note. No Devin/Windsurf attribution in commits, ever.
 - Candidate approve accepts a curated items[] — kept items publish AND teach; unchecked junk never reaches MDL
 - Direct flyer entry (owner/admin) teaches the same way — already trusted data
 - Flyers tab: packets expand to per-item checkboxes with "Approve N kept"; check = approve-all fast path; publish confirms "teaching MDL N items"
+
+## Flyer JS extractors — Flipp API + iframe-follow
+- Flipp strategy: mines flyer ids from page HTML (iframe srcs, inline scripts, data attrs) -> fetches public flyers-ng.flippback.com items API; runs after JSON-LD, before blob/text
+- Iframe-follow: ad pages that are just shells around a hosted-circular iframe get followed (depth 1) and re-scraped; source 'iframe'
+- discoverFlyerUrl zip fallback: Flipp flyers-by-zip list matched to store chain/name (normalized scoring) -> flyer_items; verified live: Kroger 45011 -> 104 priced items
+- Discover sweep now selects zip_code/city/state for the lookup
+- Sources now: jsonld | flipp | jsonblob | text | iframe | none
