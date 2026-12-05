@@ -616,7 +616,7 @@ router.get('/admin/progress', isAdmin, async (req, res) => {
 router.get('/admin/digest', isAdmin, async (req, res) => {
   try {
     const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 365);
-    const [aud, topAdmin, topBeta, repeats, variants] = await Promise.all([
+    const [aud, topAdmin, topBeta, repeats, variants, expAnswered, expPending] = await Promise.all([
       db.query(
         `SELECT CASE WHEN u.is_admin THEN 'admin' WHEN u.is_beta_tester THEN 'beta' ELSE 'user' END AS role,
                 COUNT(*)::int AS events_30d,
@@ -653,6 +653,16 @@ router.get('/admin/digest', isAdmin, async (req, res) => {
          FROM admin_layout_variants
          ORDER BY favorite DESC, (preview_seconds + preview_count * 10) DESC LIMIT 3`
       ).catch(() => ({ rows: [] })),
+      // Answered expectations — mined below into theme/hotspot hints
+      // (tolerant: table may not exist yet on partially-migrated prod)
+      db.query(
+        `SELECT context, answer FROM admin_expectations
+         WHERE status = 'answered' AND answer IS NOT NULL AND answer <> ''
+         ORDER BY answered_at DESC NULLS LAST LIMIT 200`
+      ).catch(() => ({ rows: [] })),
+      db.query(
+        `SELECT COUNT(*)::int AS n FROM admin_expectations WHERE status = 'pending'`
+      ).catch(() => ({ rows: [{ n: 0 }] })),
     ]);
 
     const audiences = Object.fromEntries(['admin', 'beta', 'user'].map((r) => {
@@ -699,11 +709,71 @@ router.get('/admin/digest', isAdmin, async (req, res) => {
       });
     }
 
+    // ---- Expectation mining — answered "what did you expect?" cards ----
+    // Two angles: WHERE they cluster (same element attracts expectations =
+    // confusing/dead spot) and WHAT the answers keep saying (repeated terms
+    // = organic feature requests, straight from admin behavior).
+    const expRows = expAnswered.rows;
+    const pendingCount = expPending.rows[0]?.n || 0;
+
+    const byElement = {};
+    const tokens = {};
+    const STOP = new Set(['that', 'this', 'with', 'have', 'would', 'could', 'should', 'there', 'when', 'what', 'from', 'them', 'they', 'some', 'into', 'were', 'been', 'more', 'like', 'just', 'about', 'button', 'click', 'able', 'want', 'wants', 'expect', 'expected', 'something', 'anything', 'here', 'make', 'open', 'show', 'feature']);
+    expRows.forEach((row) => {
+      const el = row.context?.element || row.context?.selector || null;
+      const path = row.context?.path || null;
+      if (el) {
+        const k = String(el).toLowerCase();
+        byElement[k] = byElement[k] || { label: el, n: 0, paths: new Set(), answers: [] };
+        byElement[k].n += 1;
+        if (path) byElement[k].paths.add(path);
+        if (row.answer) byElement[k].answers.push(row.answer);
+      }
+      String(row.answer || '').toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ').split(/\s+/)
+        .filter((w) => w.length >= 4 && !STOP.has(w))
+        .forEach((w) => { tokens[w] = (tokens[w] || 0) + 1; });
+    });
+
+    Object.values(byElement)
+      .filter((e) => e.n >= 2)
+      .sort((a, b) => b.n - a.n)
+      .slice(0, 3)
+      .forEach((e) => {
+        const snippet = e.answers[0] ? ` — e.g. "${String(e.answers[0]).slice(0, 80)}"` : '';
+        hints.push({
+          level: 'suggest', id: `expect-el-${e.label.slice(0, 24)}`,
+          title: `"${e.label}" attracts expectations (${e.n}×)`,
+          detail: `Same element keeps getting "what did you expect?" answers${e.paths.size ? ` on ${[...e.paths].slice(0, 2).join(', ')}` : ''}${snippet} — it's a confusing or promising spot.`,
+        });
+      });
+
+    Object.entries(tokens)
+      .filter(([, n]) => n >= 2)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .forEach(([word, n]) => {
+        hints.push({
+          level: 'info', id: `expect-theme-${word}`,
+          title: `Expectation theme: "${word}" (${n} answers)`,
+          detail: 'The same word keeps appearing in expectation answers — an organic feature request forming in the data.',
+        });
+      });
+
+    if (pendingCount > 0) {
+      hints.push({
+        level: 'warn', id: 'expect-backlog',
+        title: `${pendingCount} expectation${pendingCount === 1 ? '' : 's'} awaiting your answer`,
+        detail: 'Unanswered cards can\'t feed the theme mining — answer or dismiss them in the expectations feed.',
+      });
+    }
+
     res.json({
       days, audiences,
       adminTopKinds: topAdmin.rows,
       betaTopKinds: topBeta.rows,
       repeatMoves: repeats.rows,
+      expectationStats: { answered: expRows.length, pending: pendingCount },
       hints,
     });
   } catch (error) {

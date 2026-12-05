@@ -749,7 +749,10 @@ export default function LearningAnalyticsPanel({ compact = false, view = 'analyt
           <div className="flex items-center gap-2 mb-2">
             <HelpCircle className="w-4 h-4 text-amber-500" />
             <span className="text-xs font-bold text-gray-800 dark:text-gray-100">Expectations</span>
-            <span className="text-[10px] text-gray-400 ml-auto">{expectations.filter((e) => e.status === 'pending').length} pending</span>
+            <span className="text-[10px] text-gray-400 ml-auto">
+              {digest?.expectationStats ? `${digest.expectationStats.answered} mined · ` : ''}
+              {expectations.filter((e) => e.status === 'pending').length} pending
+            </span>
           </div>
           {expectations.filter((e) => e.status === 'pending').map((e) => (
             <div key={e.id} className="rounded-lg bg-amber-50 dark:bg-amber-900/15 border border-amber-200 dark:border-amber-800/40 p-2.5 mb-1.5">

@@ -1057,3 +1057,10 @@ release note. No Devin/Windsurf attribution in commits, ever.
 - Deals setup fix: widget state/city now syncs both ways with user_deals_prefs (seed on mount, debounced merge-safe PUT on change — store_ids preserved); /for-you + /weekly-ads honor state/city query params the widget already sent (backend ignored them before — the gear did nothing)
 - First-run setup card in DealsWidget when no region saved anywhere
 - flyerScraper: new embedded-JSON strategy (__NEXT_DATA__, application/json islands, window.__X__ blobs — deep-walks for name+price objects, 150k node cap) + price-pair strategy (price-only leaf element + sibling/parent name); sources now report 'jsonblob' too
+
+## Expectation mining — answered expectations feed digest hints
+- /admin/digest now pulls answered + pending admin_expectations (tolerant of missing table)
+- Element hotspots: same element answered 2+ times → 'X attracts expectations' hint w/ path + answer snippet
+- Answer themes: repeated non-stopword terms (>=4 chars, 2+ answers) → 'Expectation theme: word' hint — organic feature requests
+- Pending backlog hint: N unanswered expectations → warn hint nudging the admin to answer
+- expectationStats {answered, pending} in digest response; expectations feed header shows 'N mined · M pending'
