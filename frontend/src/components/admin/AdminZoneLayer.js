@@ -160,6 +160,16 @@ const AdminZoneLayer = () => {
     e.stopPropagation();
     e.preventDefault();
     const px = toPx(z.rect);
+    // LIVE zones re-capture their contents on every move — the DOM may have
+    // re-rendered or shifted since the zone was drawn, leaving stale selectors.
+    if (type === 'move' && z.apply_layout) {
+      const fresh = captureElementsInRect(px, rootRef.current);
+      if (fresh.length && JSON.stringify(fresh) !== JSON.stringify(z.element_selectors)) {
+        z.element_selectors = fresh;
+        setZones((zs) => zs.map((zz) => (zz.id === z.id ? { ...zz, element_selectors: fresh } : zz)));
+        api.patch(`/zones/${z.id}`, { element_selectors: fresh }).catch(() => {});
+      }
+    }
     setDrag({ type, id: z.id, startX: e.clientX, startY: e.clientY, orig: px });
     setSelected(z.id);
     try { e.currentTarget.setPointerCapture?.(e.pointerId); } catch { /* ok */ }

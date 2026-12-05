@@ -8,7 +8,7 @@ let zonesActiveFlag = false;
 const listeners = new Set();
 export const setZonesActive = (v) => {
   zonesActiveFlag = !!v;
-  listeners.forEach((fn) => fn(zonesActiveFlag));
+  listeners.forEach((fn) => { fn(zonesActiveFlag); });
 };
 export const useZonesActive = () => {
   const [v, setV] = useState(zonesActiveFlag);
@@ -48,22 +48,48 @@ export const toPx = (fracRect) => ({
 // Elements that count as "content" for zone capture — skip pure layout shells
 // and the overlay's own nodes.
 const SKIP_TAGS = new Set(['html', 'body', 'script', 'style', 'svg', 'path', 'br', 'hr']);
+
+const fullyInside = (r, rect) =>
+  r.left >= rect.x - 2 && r.top >= rect.y - 2 &&
+  r.right <= rect.x + rect.w + 2 && r.bottom <= rect.y + rect.h + 2;
+const intersects = (r, rect) =>
+  r.left < rect.x + rect.w && r.right > rect.x &&
+  r.top < rect.y + rect.h && r.bottom > rect.y;
+
+// Prefer the OUTERMOST element still fully inside the zone — moving a zone
+// should translate a whole widget/card, not the buttons inside it. Walk up
+// from each candidate leaf until the ancestor would poke outside the box.
+const outermostInside = (el, rect) => {
+  let best = null, n = el;
+  while (n && n !== document.body && n !== document.documentElement) {
+    const r = n.getBoundingClientRect();
+    if (fullyInside(r, rect) && r.width >= 16 && r.height >= 16) { best = n; n = n.parentElement; }
+    else break;
+  }
+  return best;
+};
+
 export const captureElementsInRect = (rect, ownRoot) => {
   const out = [];
   const seen = new Set();
-  const els = document.querySelectorAll('button, a, input, select, textarea, [role="button"], [data-widget], h1, h2, h3, img, [data-zone-capture]');
+  // Seed from visible content-bearing nodes; each resolves to its outermost
+  // fully-contained ancestor so blocks move whole, deduped by the ancestor.
+  const els = document.querySelectorAll(
+    'button, a, input, select, textarea, [role="button"], [data-widget], [data-tutorial], h1, h2, h3, img, table, [class*="card"], [class*="widget"], [data-zone-capture]'
+  );
   for (const el of els) {
     if (out.length >= 60) break;
-    if (ownRoot && ownRoot.contains(el)) continue;
+    if (ownRoot?.contains(el)) continue;
     if (SKIP_TAGS.has(el.tagName.toLowerCase())) continue;
     const r = el.getBoundingClientRect();
-    if (r.width < 12 || r.height < 12) continue;
-    // Element counts as inside when its center falls in the zone rect.
-    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-    if (cx < rect.x || cx > rect.x + rect.w || cy < rect.y || cy > rect.y + rect.h) continue;
-    const sel = selectorFor(el);
+    if (r.width < 12 || r.height < 12 || !intersects(r, rect)) continue;
+    const top = outermostInside(el, rect) || el;
+    if (seen.has(top)) continue;
+    // Don't capture an ancestor of another captured element — topmost wins.
+    if (out.some((s) => { try { return document.querySelector(s)?.contains(top); } catch { return false; } })) continue;
+    const sel = selectorFor(top);
     if (!sel || seen.has(sel)) continue;
-    seen.add(sel);
+    seen.add(top); seen.add(sel);
     out.push(sel);
   }
   return out;
