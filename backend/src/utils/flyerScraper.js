@@ -208,10 +208,82 @@ const pairedItems = ($, out) => {
   });
 };
 
+// --- Strategy: Flipp circulars ------------------------------------------
+// Most US grocery weekly ads are Flipp-powered (Kroger family, Publix,
+// Meijer, Safeway/Albertsons, Aldi, Dollar General, CVS, Walgreens,
+// Target…). The retailer's ad page is a JS shell, but the same flyer data
+// sits on Flipp's public JSON API — no rendering needed:
+//   items:  flyers-ng.flippback.com/api/flipp/flyers/{id}/flyer_items
+//   lookup: backflipp.wishabi.com/flipp/flyers?postal_code={zip}
+// Flyer ids are mined from the page (iframe srcs, inline scripts, data
+// attrs); discovery falls back to a zip + merchant-name lookup.
+const FLIPP_ITEMS_URL = (id) =>
+  `https://flyers-ng.flippback.com/api/flipp/flyers/${id}/flyer_items?locale=en`;
+const FLIPP_LIST_URL = (zip) =>
+  `https://backflipp.wishabi.com/flipp/flyers?locale=en&postal_code=${encodeURIComponent(zip)}`;
+
+const FLIPP_ID_PATTERNS = [
+  /"flyer_id"\s*:\s*"?(\d{5,})/g,
+  /flyer_id=["']?(\d{5,})/g,
+  /data-flyer-id=["'](\d{5,})/g,
+  /flipp\.com\/(?:flyers\/)?(\d{5,})/g,
+  /flyers\/(\d{5,})[/\?"'\s]/g,
+];
+
+const flippIdsFromHtml = (html) => {
+  const ids = new Set();
+  const text = typeof html === 'string' ? html : '';
+  for (const re of FLIPP_ID_PATTERNS) {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(text)) !== null && ids.size < 6) ids.add(m[1]);
+  }
+  return [...ids];
+};
+
+const flippFetchOpts = {
+  ...FETCH_OPTS,
+  headers: { ...FETCH_OPTS.headers, Accept: 'application/json' },
+};
+
+const flippItems = async (flyerId, out) => {
+  try {
+    const { data } = await axios.get(FLIPP_ITEMS_URL(flyerId), flippFetchOpts);
+    const list = Array.isArray(data) ? data : (data?.items || []);
+    for (const it of list) {
+      const price = sanePrice(it.price ?? it.current_price ?? it.sale_price);
+      if (price != null) push(out, it.name || it.item_name, price, it.category_name || it.brand);
+    }
+  } catch { /* flyer gone or endpoint blocked */ }
+};
+
+// Pick current Flipp flyers near a zip whose merchant name matches the
+// store's chain/name. Normalized containment scores exact > contains >
+// token overlap; soonest-expiring wins ties.
+const flippFlyersForMerchant = async (zip, merchantHint) => {
+  const { data } = await axios.get(FLIPP_LIST_URL(zip), flippFetchOpts);
+  const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const hint = norm(merchantHint);
+  if (!hint) return [];
+  const score = (m) => {
+    const mn = norm(m);
+    if (!mn) return 0;
+    if (mn === hint) return 3;
+    if (mn.includes(hint) || hint.includes(mn)) return 2;
+    return hint.split(' ').some((t) => t.length > 2 && mn.includes(t)) ? 1 : 0;
+  };
+  return (data?.flyers || [])
+    .map((f) => ({ f, s: score(f.merchant) }))
+    .filter((x) => x.s > 0)
+    .sort((a, b) => b.s - a.s || new Date(a.f.valid_to) - new Date(b.f.valid_to))
+    .slice(0, 2)
+    .map((x) => x.f);
+};
+
 /**
  * Scrape a weekly-ad page for sale-item candidates.
  * @param {string} url - flyer page URL
- * @returns {{items: Array, source: 'jsonld'|'jsonblob'|'text'|'none', elapsedMs: number}}
+ * @returns {{items: Array, source: 'jsonld'|'flipp'|'jsonblob'|'text'|'iframe'|'none', elapsedMs: number}}
  */
 async function scrapeFlyerUrl(url) {
   const started = Date.now();
@@ -221,11 +293,45 @@ async function scrapeFlyerUrl(url) {
   const out = new Map();
   ldItems($, out);
   let source = out.size ? 'jsonld' : 'none';
+  if (!out.size) {
+    // Flipp-powered pages: flyer ids embedded in scripts/iframes/attrs
+    for (const id of flippIdsFromHtml(response.data).slice(0, 3)) {
+      await flippItems(id, out);
+      if (out.size >= MIN_ITEMS) break;
+    }
+    if (out.size) source = 'flipp';
+  }
   if (!out.size) { jsonBlobItems($, out); if (out.size) source = 'jsonblob'; }
   if (!out.size) {
     textItems($, out);
     pairedItems($, out);
     if (out.size) source = 'text';
+  }
+  if (!out.size) {
+    // Hosted-circular iframes — the page is a shell; follow the embed and
+    // re-run the whole pipeline on the platform page (depth 1).
+    const iframeUrls = [];
+    $('iframe[src]').each((_, el) => {
+      const src = $(el).attr('src');
+      if (src && /flipp|wishabi|flyer|circular|weekly/i.test(src)) iframeUrls.push(src);
+    });
+    for (const src of iframeUrls.slice(0, 2)) {
+      try {
+        const abs = new URL(src, url).toString();
+        const r2 = await axios.get(abs, FETCH_OPTS);
+        const $2 = cheerio.load(r2.data);
+        ldItems($2, out);
+        if (!out.size) jsonBlobItems($2, out);
+        if (!out.size) { textItems($2, out); pairedItems($2, out); }
+        if (!out.size) {
+          for (const id of flippIdsFromHtml(r2.data).slice(0, 2)) {
+            await flippItems(id, out);
+            if (out.size) break;
+          }
+        }
+        if (out.size) { source = 'iframe'; break; }
+      } catch { /* dead embed — try next */ }
+    }
   }
 
   return {
@@ -334,6 +440,28 @@ async function discoverFlyerUrl(store) {
         return { url, items: r.items, count: r.count, source: r.source };
       }
     } catch { /* unreachable page — try next */ }
+  }
+
+  // Flipp merchant lookup — catches chains whose ad pages are pure JS
+  // shells (nothing in the static HTML to mine). Needs a store zip to
+  // scope the flyer list, then matches on merchant name.
+  const zip = store.zip_code || store.zip;
+  const merchantHint = store.chain || store.store_chain || store.name || store.store_name;
+  if (zip && merchantHint) {
+    try {
+      for (const flyer of await flippFlyersForMerchant(zip, merchantHint)) {
+        const out = new Map();
+        await flippItems(flyer.id, out);
+        if (out.size >= MIN_ITEMS) {
+          return {
+            url: `https://flipp.com/flyers/${flyer.id}`,
+            items: Array.from(out.values()).slice(0, 300),
+            count: out.size,
+            source: 'flipp',
+          };
+        }
+      }
+    } catch { /* flipp unreachable — nothing found */ }
   }
   return null;
 }

@@ -4,6 +4,7 @@ const { authenticateToken, isAdmin } = require('../middleware/auth');
 const { requireFeature } = require('../middleware/featureAccess');
 const { normName, learnTerm, resolveStore } = require('../services/mdlTerms');
 const { scrapeFlyerUrl, discoverFlyerUrl } = require('../utils/flyerScraper');
+const { teachFlyerItems } = require('../utils/mdlTeach');
 
 const router = express.Router();
 
@@ -93,7 +94,7 @@ router.post('/admin/flyers/discover', isAdmin, async (req, res) => {
   try {
     const { storeId } = req.body || {};
     const stores = await db.query(
-      `SELECT id, name, store_name, chain, store_chain FROM store_locations
+      `SELECT id, name, store_name, chain, store_chain, zip_code, city, state FROM store_locations
        WHERE ($1::int IS NULL OR id = $1)
          AND NOT EXISTS (SELECT 1 FROM store_flyer_candidates c
                          WHERE c.store_id = store_locations.id AND c.status = 'pending')
@@ -146,7 +147,23 @@ router.get('/admin/flyers/candidates', isAdmin, async (req, res) => {
   }
 });
 
-// Admin: approve a candidate — promotes it into store_flyers (live data).
+// Shared item sanitizer — approve-curated lists and direct flyer entries
+// both normalize to {name, price, category} rows.
+const cleanFlyerItems = (items) => {
+  const list = Array.isArray(items) ? items : (Array.isArray(items?.items) ? items.items : []);
+  return list
+    .map((it) => ({
+      name: String(it?.name || it?.item_name || '').trim().slice(0, 200),
+      price: it?.price != null && it.price !== '' ? parseFloat(it.price) : null,
+      category: it?.category ? String(it.category).slice(0, 80) : null,
+    }))
+    .filter((it) => it.name)
+    .slice(0, 500);
+};
+
+// Admin: approve a candidate — promotes it into store_flyers (live data)
+// and teaches MDL. The admin may send a curated `items` list (per-item
+// review); otherwise the whole scraped packet is kept + taught.
 // Week defaults to the current Sun–Sat window when not specified.
 router.post('/admin/flyers/candidates/:id/approve', isAdmin, async (req, res) => {
   try {
@@ -154,6 +171,10 @@ router.post('/admin/flyers/candidates/:id/approve', isAdmin, async (req, res) =>
     if (!cand.rows[0]) return res.status(404).json({ error: 'Candidate not found' });
     if (cand.rows[0].status !== 'pending') return res.status(400).json({ error: `Already ${cand.rows[0].status}` });
     const c = cand.rows[0];
+
+    const reviewedItems = req.body.items !== undefined
+      ? cleanFlyerItems(req.body.items)
+      : cleanFlyerItems(c.items);
 
     const now = new Date();
     const sunday = new Date(now); sunday.setDate(now.getDate() - now.getDay());
@@ -164,12 +185,21 @@ router.post('/admin/flyers/candidates/:id/approve', isAdmin, async (req, res) =>
     const ins = await db.query(
       `INSERT INTO store_flyers (store_id, week_start, week_end, flyer_url, pdf_url, scraped_data)
        VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-      [c.store_id, ws, we, c.flyer_url || c.discovered_url, c.pdf_url, c.items]
+      [c.store_id, ws, we, c.flyer_url || c.discovered_url, c.pdf_url, JSON.stringify(reviewedItems)]
     );
     await db.query(
       `UPDATE store_flyer_candidates SET status = 'approved', reviewed_at = NOW() WHERE id = $1`, [req.params.id]
     );
-    res.status(201).json(ins.rows[0]);
+
+    // Approved items teach MDL — products, price history, categories.
+    // Fire-and-forget so a teaching hiccup never blocks the approval.
+    const storeRow = await db.query('SELECT name, chain FROM store_locations WHERE id = $1', [c.store_id]);
+    const storeName = storeRow.rows[0]?.name || storeRow.rows[0]?.chain || null;
+    teachFlyerItems(reviewedItems, storeName)
+      .then((taught) => console.log(`[flyer-teach] candidate ${c.id}:`, JSON.stringify(taught)))
+      .catch((e) => console.warn('[flyer-teach] failed (non-fatal):', e.message));
+
+    res.status(201).json({ ...ins.rows[0], taught: { items: reviewedItems.length } });
   } catch (error) {
     console.error('Error approving candidate:', error);
     res.status(500).json({ error: 'Failed to approve candidate' });
@@ -222,14 +252,7 @@ router.post('/:storeId/flyers', async (req, res) => {
       return res.status(403).json({ error: 'Only the store owner or an admin can add flyers' });
     }
 
-    const cleanItems = (Array.isArray(items) ? items : [])
-      .map((it) => ({
-        name: String(it?.name || it?.item_name || '').trim().slice(0, 200),
-        price: it?.price != null && it.price !== '' ? parseFloat(it.price) : null,
-        category: it?.category ? String(it.category).slice(0, 80) : null,
-      }))
-      .filter((it) => it.name)
-      .slice(0, 500);
+    const cleanItems = cleanFlyerItems(items);
 
     const result = await db.query(
       `INSERT INTO store_flyers (store_id, week_start, week_end, flyer_url, pdf_url, scraped_data)
@@ -237,6 +260,12 @@ router.post('/:storeId/flyers', async (req, res) => {
       [storeId, week_start, week_end, flyer_url || null, pdf_url || null,
        cleanItems.length ? JSON.stringify(cleanItems) : null]
     );
+
+    // Direct entry is already human-reviewed — teach MDL the same way.
+    const sName = await db.query('SELECT name, chain FROM store_locations WHERE id = $1', [storeId]);
+    teachFlyerItems(cleanItems, sName.rows[0]?.name || sName.rows[0]?.chain || null)
+      .catch((e) => console.warn('[flyer-teach] failed (non-fatal):', e.message));
+
     res.status(201).json(result.rows[0]);
   } catch (error) {
     console.error('Error creating flyer:', error);

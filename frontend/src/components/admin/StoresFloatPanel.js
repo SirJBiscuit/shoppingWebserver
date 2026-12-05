@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Store, Search, Trash2, RefreshCw, MapPin, Heart, User, Newspaper, Plus, DownloadCloud, Radar, Check, X } from 'lucide-react';
+import { Store, Search, Trash2, RefreshCw, MapPin, Heart, User, Newspaper, Plus, DownloadCloud, Radar, Check, X, ChevronDown } from 'lucide-react';
 import AdminFloatShell from './AdminFloatShell';
 import ConfirmModal from '../../limbo/modals/ConfirmModal';
 import api from '../../services/api';
@@ -35,6 +35,10 @@ const StoresFloatPanel = ({ onClose }) => {
   const [candidates, setCandidates] = useState([]);
   const [discovering, setDiscovering] = useState(false);
   const [discoverMsg, setDiscoverMsg] = useState(null);
+  // Per-item packet review — expanded candidate + unchecked item indexes
+  const [expandedCand, setExpandedCand] = useState(null);
+  const [excluded, setExcluded] = useState(() => new Set());
+  const [approveMsg, setApproveMsg] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -71,13 +75,32 @@ const StoresFloatPanel = ({ onClose }) => {
     } finally { setDiscovering(false); }
   };
 
-  const review = async (c, verdict) => {
+  const candItems = (c) => (Array.isArray(c.items) ? c.items : (Array.isArray(c.items?.items) ? c.items.items : []));
+
+  const review = async (c, verdict, keptItems) => {
     try {
-      await api.post(`/stores/admin/flyers/candidates/${c.id}/${verdict}`);
+      const { data } = await api.post(
+        `/stores/admin/flyers/candidates/${c.id}/${verdict}`,
+        keptItems ? { items: keptItems } : {}
+      );
+      if (verdict === 'approve') {
+        setApproveMsg(`Published — teaching MDL ${data.taught?.items ?? 0} approved items`);
+        setExpandedCand(null);
+        loadFlyers();
+      }
       loadCandidates();
-      if (verdict === 'approve') loadFlyers();
     } catch (e) { alert(e.response?.data?.error || `${verdict} failed`); }
   };
+
+  const toggleExpand = (c) => {
+    setExpandedCand(expandedCand === c.id ? null : c.id);
+    setExcluded(new Set());
+  };
+  const toggleItem = (i) => setExcluded((prev) => {
+    const next = new Set(prev);
+    next.has(i) ? next.delete(i) : next.add(i);
+    return next;
+  });
 
   const remove = async () => {
     try { await api.delete(`/stores/admin/${deleteTarget.id}`); load(); }
@@ -173,30 +196,38 @@ const StoresFloatPanel = ({ onClose }) => {
             </button>
           </div>
           {discoverMsg && <p className="text-[10px] text-violet-500">{discoverMsg}</p>}
+          {approveMsg && <p className="text-[10px] text-emerald-500">{approveMsg}</p>}
 
-          {/* Review queue — auto-discovered flyers awaiting approve/reject */}
+          {/* Review queue — auto-discovered flyers awaiting approve/reject.
+              Expand a packet to review items one-by-one: unchecked rows are
+              dropped before publishing AND before MDL learns from them. */}
           {candidates.length > 0 && (
             <div className="space-y-1.5">
               {candidates.map((c) => {
-                const preview = Array.isArray(c.items) ? c.items.slice(0, 3) : [];
+                const items = candItems(c);
+                const preview = items.slice(0, 3);
+                const open = expandedCand === c.id;
+                const keptCount = items.length - excluded.size;
                 return (
                   <div key={c.id} className="bg-amber-500/5 border border-amber-500/20 rounded-lg px-3 py-2">
                     <div className="flex items-center gap-2">
-                      <div className="flex-1 min-w-0">
+                      <button type="button" onClick={() => toggleExpand(c)}
+                        className="flex-1 min-w-0 text-left">
                         <span className="text-xs font-semibold text-gray-800 dark:text-gray-100 block truncate">
                           {c.store_name || `Store #${c.store_id}`}
                           {c.chain && <span className="ml-1.5 text-[9px] px-1.5 py-0.5 rounded-full bg-violet-500/15 text-violet-500 font-medium">{c.chain}</span>}
+                          <ChevronDown className={`inline w-3 h-3 ml-1 text-gray-400 transition-transform ${open ? 'rotate-180' : ''}`} />
                         </span>
                         <span className="text-[10px] text-gray-400 block truncate" title={c.flyer_url}>
                           {c.item_count} items · {c.source} · {c.flyer_url}
                         </span>
-                        {preview.length > 0 && (
+                        {preview.length > 0 && !open && (
                           <span className="text-[10px] text-gray-500 dark:text-gray-400 block truncate">
                             e.g. {preview.map((p) => p.price != null ? `${p.name} $${p.price}` : p.name).join(' · ')}
                           </span>
                         )}
-                      </div>
-                      <button type="button" onClick={() => review(c, 'approve')} title="Approve — publish as this week's flyer"
+                      </button>
+                      <button type="button" onClick={() => review(c, 'approve')} title="Approve all — publish as this week's flyer + teach MDL"
                         className="p-1.5 rounded-lg bg-green-500/15 text-green-600 hover:bg-green-500/25">
                         <Check className="w-3.5 h-3.5" />
                       </button>
@@ -205,6 +236,34 @@ const StoresFloatPanel = ({ onClose }) => {
                         <X className="w-3.5 h-3.5" />
                       </button>
                     </div>
+                    {open && (
+                      <div className="mt-2 border-t border-amber-500/20 pt-2">
+                        <div className="max-h-52 overflow-y-auto scrollbar-3d space-y-0.5 pr-1">
+                          {items.map((it, i) => {
+                            const dropped = excluded.has(i);
+                            return (
+                              <label key={i} className={`flex items-center gap-2 px-1.5 py-1 rounded text-[11px] cursor-pointer ${dropped ? 'opacity-40' : 'hover:bg-amber-500/10'}`}>
+                                <input type="checkbox" checked={!dropped} onChange={() => toggleItem(i)} className="accent-emerald-500 shrink-0" />
+                                <span className={`flex-1 min-w-0 truncate text-gray-700 dark:text-gray-200 ${dropped ? 'line-through' : ''}`}>
+                                  {it.name}
+                                </span>
+                                {it.price != null && <span className="text-emerald-600 dark:text-emerald-400 font-semibold shrink-0">${it.price}</span>}
+                                {it.category && <span className="text-[9px] px-1 py-0.5 rounded bg-violet-500/10 text-violet-500 shrink-0">{it.category}</span>}
+                              </label>
+                            );
+                          })}
+                          {!items.length && <p className="text-[10px] text-gray-400 py-2 text-center">Packet has no parsed items — approve publishes an empty flyer.</p>}
+                        </div>
+                        <div className="flex items-center gap-2 mt-2">
+                          <span className="text-[10px] text-gray-400">{keptCount}/{items.length} kept — kept items publish + teach MDL</span>
+                          <button type="button" disabled={!keptCount}
+                            onClick={() => review(c, 'approve', items.filter((_, i) => !excluded.has(i)))}
+                            className="ml-auto px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-[10px] font-semibold disabled:opacity-40">
+                            Approve {keptCount}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}

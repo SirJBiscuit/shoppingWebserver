@@ -1088,3 +1088,9 @@ release note. No Devin/Windsurf attribution in commits, ever.
 - MdlFloatPanel gains a Products tab embedding the full MDLProductsPanel (browse/search/edit/prices/variants/backup)
 - Panel widens to 1020px while Products is active, returns to 560px for terms/stores/icons
 - Registry "Learned vocabulary & products" description now accurate
+
+## Scraper-scan -> MDL teaching loop
+- New utils/mdlTeach.js: shared learnCategory (moved from mdl.js) + teachFlyerItems — upserts product_master_data, writes mdl_price_history (source 'flyer', rolling avg + confidence bump), learns name->category via mdl_category_learned/mdl_item_names
+- Candidate approve accepts a curated items[] — kept items publish AND teach; unchecked junk never reaches MDL
+- Direct flyer entry (owner/admin) teaches the same way — already trusted data
+- Flyers tab: packets expand to per-item checkboxes with "Approve N kept"; check = approve-all fast path; publish confirms "teaching MDL N items"

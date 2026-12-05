@@ -20,36 +20,8 @@ const path = require('path');
 // Feature flag gate — see services/featureFlags.js (state lifecycle + overrides)
 router.use(authenticateToken, requireFeature('mdl'));
 
-/**
- * Learn a name -> canonical category mapping (064 mdl_category_learned).
- * Confidence grows with repetition; keeps mdl_item_names predictions fresh.
- * Never throws — learning must not break the caller's write path.
- */
-const learnCategory = async (itemName, category, source = 'usage', baseConfidence = 0.60) => {
-  try {
-    const normalized = String(itemName || '').trim().toLowerCase().replace(/\s+/g, ' ');
-    const canonical = canonicalizeCategory(category);
-    if (!normalized || canonical === 'Other') return;
-    await db.query(
-      `INSERT INTO mdl_category_learned (normalized_name, category, times_seen, confidence, source)
-       VALUES ($1, $2, 1, $3, $4)
-       ON CONFLICT (normalized_name, category) DO UPDATE SET
-         times_seen = mdl_category_learned.times_seen + 1,
-         confidence = LEAST(0.95, mdl_category_learned.confidence + 0.02),
-         updated_at = CURRENT_TIMESTAMP`,
-      [normalized, canonical, baseConfidence, source]
-    );
-    await db.query(
-      `UPDATE mdl_item_names n
-       SET predicted_category = $2, category_confidence = $3, is_trained = true
-       WHERE n.normalized_name = $1
-         AND (n.category_confidence IS NULL OR n.category_confidence <= $3)`,
-      [normalized, canonical, baseConfidence]
-    );
-  } catch (e) {
-    console.warn('learnCategory failed (non-fatal):', e.message);
-  }
-};
+// Shared with the flyer/deal teaching path — see utils/mdlTeach.js.
+const { learnCategory } = require('../utils/mdlTeach');
 
 // Search products in MDL
 router.get('/search', async (req, res) => {
