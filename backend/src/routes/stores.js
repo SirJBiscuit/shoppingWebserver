@@ -156,6 +156,8 @@ const cleanFlyerItems = (items) => {
       name: String(it?.name || it?.item_name || '').trim().slice(0, 200),
       price: it?.price != null && it.price !== '' ? parseFloat(it.price) : null,
       category: it?.category ? String(it.category).slice(0, 80) : null,
+      icon: it?.icon && /^https?:\/\//i.test(it.icon) ? String(it.icon).slice(0, 500) : null,
+      brand: it?.brand ? String(it.brand).slice(0, 100) : null,
     }))
     .filter((it) => it.name)
     .slice(0, 500);
@@ -217,6 +219,47 @@ router.post('/admin/flyers/candidates/:id/reject', isAdmin, async (req, res) => 
   } catch (error) {
     console.error('Error rejecting candidate:', error);
     res.status(500).json({ error: 'Failed to reject candidate' });
+  }
+});
+
+// Admin: rescan a published flyer's source — re-scrapes the ad page,
+// diffs against stored items, appends + teaches whatever's new. Lets the
+// admin pull fresh data when the flyer updates mid-week or the first
+// scrape was thin.
+router.post('/admin/flyers/:id/rescan', isAdmin, async (req, res) => {
+  try {
+    const f = await db.query(
+      `SELECT f.*, sl.name AS store_name, sl.chain FROM store_flyers f
+       JOIN store_locations sl ON sl.id = f.store_id WHERE f.id = $1`, [req.params.id]
+    );
+    if (!f.rows[0]) return res.status(404).json({ error: 'Flyer not found' });
+    const flyer = f.rows[0];
+    const url = flyer.flyer_url || flyer.discovered_url;
+    if (!url || !/^https?:\/\//i.test(url)) {
+      return res.status(400).json({ error: 'This flyer has no source URL to rescan' });
+    }
+
+    const scraped = await scrapeFlyerUrl(url);
+    const existing = cleanFlyerItems(flyer.scraped_data);
+    const known = new Set(existing.map((i) => i.name.toLowerCase()));
+    const fresh = cleanFlyerItems(scraped.items).filter((i) => !known.has(i.name.toLowerCase()));
+
+    if (!fresh.length) {
+      return res.json({ added: 0, total: existing.length, source: scraped.source,
+        message: `No new items — source (${scraped.source}) still shows ${existing.length}` });
+    }
+
+    const merged = [...existing, ...fresh];
+    await db.query('UPDATE store_flyers SET scraped_data = $2 WHERE id = $1',
+      [flyer.id, JSON.stringify(merged)]);
+    teachFlyerItems(fresh, flyer.store_name || flyer.chain)
+      .catch((e) => console.warn('[flyer-teach] rescan failed (non-fatal):', e.message));
+
+    res.json({ added: fresh.length, total: merged.length, source: scraped.source,
+      items: fresh.slice(0, 10), message: `Found ${fresh.length} new item${fresh.length === 1 ? '' : 's'} — added + teaching MDL` });
+  } catch (error) {
+    console.error('Error rescanning flyer:', error.message);
+    res.status(502).json({ error: `Rescan failed: ${error.message}` });
   }
 });
 

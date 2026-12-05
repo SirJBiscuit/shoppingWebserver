@@ -1,6 +1,7 @@
 import { useRef, useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Brain, X, Minus, Check, Ban, Trash2, RefreshCw, Store, GitMerge, Pencil, Sparkles, Image as ImageIcon, Package } from 'lucide-react';
+import { Brain, X, Minus, Check, Ban, Trash2, RefreshCw, Store, GitMerge, Pencil, Sparkles, Image as ImageIcon, Package, Maximize2, Minimize2, ExternalLink } from 'lucide-react';
 import PanelSwitcher from './PanelSwitcher';
 import MDLProductsPanel from './MDLProductsPanel';
 import { Portal } from '../../utils/autoPlacement';
@@ -26,8 +27,10 @@ const STATUS_META = {
  * Opened from the admin rail's Brain button (BetaPinLayer).
  */
 const MdlFloatPanel = ({ onClose }) => {
+  const navigate = useNavigate();
   const [pos, setPos] = useState(null);
   const [minimized, setMinimized] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
   const [view, setView] = useState('terms'); // terms | stores | icons | products
   const [status, setStatus] = useState('pending');
   const [kind, setKind] = useState('');
@@ -171,9 +174,11 @@ const MdlFloatPanel = ({ onClose }) => {
         exit={{ opacity: 0, scale: 0.95, y: 12 }}
         transition={{ duration: 0.15 }}
         className="fixed z-[80] flex flex-col bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-2xl shadow-2xl overflow-hidden"
-        style={pos
-          ? { left: pos.x, top: pos.y, width: view === 'products' ? 'min(1020px, calc(100vw - 24px))' : 'min(560px, calc(100vw - 24px))', height: minimized ? 'auto' : 'min(600px, calc(100vh - 24px))' }
-          : { right: 56, top: 12, width: view === 'products' ? 'min(1020px, calc(100vw - 72px))' : 'min(560px, calc(100vw - 72px))', height: minimized ? 'auto' : 'min(600px, calc(100vh - 24px))' }}
+        style={fullscreen
+          ? { left: 8, top: 8, width: 'calc(100vw - 16px)', height: 'calc(100vh - 16px)' }
+          : pos
+            ? { left: pos.x, top: pos.y, width: view === 'products' ? 'min(1020px, calc(100vw - 24px))' : 'min(560px, calc(100vw - 24px))', height: minimized ? 'auto' : 'min(600px, calc(100vh - 24px))' }
+            : { right: 56, top: 12, width: view === 'products' ? 'min(1020px, calc(100vw - 72px))' : 'min(560px, calc(100vw - 72px))', height: minimized ? 'auto' : 'min(600px, calc(100vh - 24px))' }}
       >
         {/* Title bar — drag handle */}
         <div
@@ -189,6 +194,18 @@ const MdlFloatPanel = ({ onClose }) => {
             {view === 'products' && 'product catalog — browse, edit & price'}
           </span>
           <div className="flex-1" />
+          {view === 'products' && (
+            <>
+              <button type="button" onClick={() => { onClose(); navigate('/admin/products'); }}
+                className="p-1 rounded text-slate-400 hover:text-slate-200 hover:bg-slate-800" title="Open the full catalog page">
+                <ExternalLink className="w-3.5 h-3.5" />
+              </button>
+              <button type="button" onClick={() => setFullscreen((v) => !v)}
+                className="p-1 rounded text-slate-400 hover:text-slate-200 hover:bg-slate-800" title={fullscreen ? 'Exit fullscreen' : 'Fullscreen'}>
+                {fullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              </button>
+            </>
+          )}
           <PanelSwitcher currentId="mdl" />
           <button type="button" onClick={load} className="p-1 rounded text-slate-400 hover:text-slate-200 hover:bg-slate-800" title="Refresh">
             <RefreshCw className="w-3.5 h-3.5" />
@@ -208,7 +225,7 @@ const MdlFloatPanel = ({ onClose }) => {
             {/* View switch — learned terms vs store locations */}
             <div className="flex gap-1 px-3 pt-2 shrink-0">
               {[['terms', 'Terms', Brain], ['stores', 'Stores', Store], ['icons', 'Icons', ImageIcon], ['products', 'Products', Package]].map(([v, lbl, Ic]) => (
-                <button key={v} type="button" onClick={() => setView(v)}
+                <button key={v} type="button" onClick={() => { setView(v); if (v !== 'products') setFullscreen(false); }}
                   className={`flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-lg font-medium ${view === v ? 'bg-violet-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}>
                   <Ic className="w-3 h-3" />{lbl}
                 </button>

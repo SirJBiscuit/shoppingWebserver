@@ -64,8 +64,30 @@ const slugFor = (name) => {
  * @param {string} storeName - where the flyer/deal was seen
  * @returns {Promise<{products:number, prices:number, categories:number}>}
  */
+// Category inference — when a scraper item ships no category, reuse what
+// MDL already learned (mdl_category_learned -> mdl_item_names fallback).
+// This is what keeps flyer imports from stacking up uncategorized rows.
+const inferCategory = async (name) => {
+  try {
+    const normalized = String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    if (!normalized) return null;
+    const r = await db.query(
+      `SELECT category FROM mdl_category_learned
+       WHERE normalized_name = $1 ORDER BY confidence DESC, times_seen DESC LIMIT 1`,
+      [normalized]
+    );
+    if (r.rows[0]?.category) return canonicalizeCategory(r.rows[0].category);
+    const n = await db.query(
+      `SELECT predicted_category FROM mdl_item_names
+       WHERE normalized_name = $1 AND predicted_category IS NOT NULL LIMIT 1`,
+      [normalized]
+    );
+    return n.rows[0]?.predicted_category ? canonicalizeCategory(n.rows[0].predicted_category) : null;
+  } catch { return null; }
+};
+
 const teachFlyerItems = async (items, storeName) => {
-  const stats = { products: 0, prices: 0, categories: 0 };
+  const stats = { products: 0, prices: 0, categories: 0, icons: 0 };
   const store = String(storeName || '').trim() || null;
 
   for (const it of (Array.isArray(items) ? items : [])) {
@@ -74,32 +96,38 @@ const teachFlyerItems = async (items, storeName) => {
       if (!plausibleName(name)) continue;
       const p = parseFloat(it?.price ?? it?.sale_price);
       const price = Number.isFinite(p) && p > 0 && p < 9999 ? p : null;
-      const category = it?.category ? canonicalizeCategory(it.category) : null;
+      const icon = it?.icon || it?.image_url || it?.image || null;
+      let category = it?.category ? canonicalizeCategory(it.category) : null;
+      if (!category || category === 'Other') category = await inferCategory(name);
+      const iconUrl = icon && /^https?:\/\//i.test(icon) ? icon : null;
 
       // find-or-create the product row (case-insensitive match)
       const found = await db.query(
-        'SELECT id FROM product_master_data WHERE lower(product_name) = lower($1)', [name]
+        'SELECT id, icon_image_url FROM product_master_data WHERE lower(product_name) = lower($1)', [name]
       );
       let productId = found.rows[0]?.id;
       if (productId) {
+        const hadIcon = !!found.rows[0].icon_image_url;
         await db.query(
           `UPDATE product_master_data SET
              category = COALESCE(category, $2),
+             icon_image_url = COALESCE(icon_image_url, $4),
              common_stores = CASE
                WHEN $3::text IS NOT NULL AND NOT ($3 = ANY(COALESCE(common_stores, '{}')))
                THEN array_append(COALESCE(common_stores, '{}'), $3)
                ELSE common_stores END,
              updated_at = CURRENT_TIMESTAMP
            WHERE id = $1`,
-          [productId, category, store]
+          [productId, category, store, iconUrl]
         );
+        if (iconUrl && !hadIcon) stats.icons += 1;
       } else {
         const ins = await db.query(
           `INSERT INTO product_master_data
-             (product_name, slug, category, average_price, best_store, common_stores)
-           VALUES ($1, $2, $3, $4, $5, $6)
+             (product_name, slug, category, average_price, best_store, common_stores, icon_image_url)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
            ON CONFLICT (product_name) DO NOTHING RETURNING id`,
-          [name, slugFor(name), category, price, store, store ? [store] : null]
+          [name, slugFor(name), category, price, store, store ? [store] : null, iconUrl]
         );
         productId = ins.rows[0]?.id;
         if (!productId) {
@@ -109,6 +137,7 @@ const teachFlyerItems = async (items, storeName) => {
           productId = again.rows[0]?.id;
         }
         stats.products += 1;
+        if (iconUrl) stats.icons += 1;
       }
 
       if (price != null && productId) {

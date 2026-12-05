@@ -451,7 +451,7 @@ const MDLProductsPanel = () => {
       {catEditor && (
         <Popup
           x={catEditor.x} y={catEditor.y} width={224}
-          className="z-[70] w-56 bg-white dark:bg-gray-800 border-2 border-gray-200 dark:border-gray-600 rounded-xl shadow-2xl p-2 max-h-72 overflow-y-auto"
+          className="z-[90] w-56 bg-white dark:bg-gray-800 border-2 border-gray-200 dark:border-gray-600 rounded-xl shadow-2xl p-2 max-h-72 overflow-y-auto"
         >
           <div className="text-xs font-semibold text-gray-500 dark:text-gray-400 px-2 py-1">
             Category for "{catEditor.product.product_name}"
@@ -491,7 +491,7 @@ const MDLProductsPanel = () => {
       {ctxMenu && (
         <Popup
           x={ctxMenu.x} y={ctxMenu.y} width={208}
-          className="z-[70] w-52 bg-white dark:bg-gray-800 border-2 border-gray-200 dark:border-gray-600 rounded-xl shadow-2xl py-1"
+          className="z-[90] w-52 bg-white dark:bg-gray-800 border-2 border-gray-200 dark:border-gray-600 rounded-xl shadow-2xl py-1"
         >
           <button
             onClick={() => { openEditor(ctxMenu.product); setCtxMenu(null); }}
@@ -568,7 +568,7 @@ const MDLProductsPanel = () => {
       {/* Edit modal */}
       {editing && (
         <Portal>
-        <div className="fixed inset-0 bg-black/10 flex items-center justify-center z-50 p-4" onClick={() => setEditing(null)}>
+        <div className="fixed inset-0 bg-black/10 flex items-center justify-center z-[90] p-4" onClick={() => setEditing(null)}>
           <div
             className="bg-white dark:bg-gray-800 rounded-xl shadow-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}

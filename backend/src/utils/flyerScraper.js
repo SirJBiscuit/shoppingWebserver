@@ -38,7 +38,7 @@ const plausibleName = (s) => {
   return true;
 };
 
-const push = (map, name, price, category) => {
+const push = (map, name, price, category, icon = null, brand = null) => {
   name = cleanName(name);
   if (!plausibleName(name)) return;
   const key = name.toLowerCase();
@@ -47,6 +47,8 @@ const push = (map, name, price, category) => {
     name,
     price: price != null && price !== '' && !Number.isNaN(parseFloat(price)) ? parseFloat(price) : null,
     category: category || null,
+    icon: icon && /^https?:\/\//i.test(icon) ? icon : null,
+    brand: brand || null,
   });
 };
 
@@ -141,7 +143,9 @@ const walkBlob = (node, out, budget) => {
   for (const k of PRICE_KEYS) { const p = priceFrom(node[k]); if (p != null) { price = p; break; } }
   if (name && price != null) {
     const cat = typeof node.category === 'string' ? node.category : (node.category?.name || node.department || null);
-    push(out, name, price, cat);
+    const icon = node.image_url || node.image || node.cutout_image_url || node.imageUrl || null;
+    const brand = typeof node.brand === 'string' ? node.brand : null;
+    push(out, name, price, cat, icon, brand);
   }
   for (const v of Object.values(node)) {
     if (v && typeof v === 'object') walkBlob(v, out, budget);
@@ -252,7 +256,12 @@ const flippItems = async (flyerId, out) => {
     const list = Array.isArray(data) ? data : (data?.items || []);
     for (const it of list) {
       const price = sanePrice(it.price ?? it.current_price ?? it.sale_price);
-      if (price != null) push(out, it.name || it.item_name, price, it.category_name || it.brand);
+      if (price != null) {
+        push(out, it.name || it.item_name, price,
+          it.category_name || it.brand,
+          it.cutout_image_url || it.image_url,
+          typeof it.brand === 'string' ? it.brand : null);
+      }
     }
   } catch { /* flyer gone or endpoint blocked */ }
 };

@@ -526,7 +526,7 @@ const IconPicker = ({ currentIcon, currentTags = [], onSelect, onClose, itemName
 
   return (
     <Portal>
-    <div className="fixed inset-0 flex items-center justify-center z-50 p-2 sm:p-4" onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="fixed inset-0 flex items-center justify-center z-[90] p-2 sm:p-4" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div
         data-icon-modal
         className="bg-white dark:bg-gray-800 rounded-lg shadow-xl w-full max-w-[95vw] sm:max-w-2xl max-h-[95vh] sm:max-h-[85vh] overflow-hidden flex flex-col relative"

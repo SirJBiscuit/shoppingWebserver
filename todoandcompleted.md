@@ -1101,3 +1101,13 @@ release note. No Devin/Windsurf attribution in commits, ever.
 - discoverFlyerUrl zip fallback: Flipp flyers-by-zip list matched to store chain/name (normalized scoring) -> flyer_items; verified live: Kroger 45011 -> 104 priced items
 - Discover sweep now selects zip_code/city/state for the lookup
 - Sources now: jsonld | flipp | jsonblob | text | iframe | none
+
+## MDL catalog UX + flyer enrichment + deals region fix
+- MDL panel Products tab: fullscreen toggle + "open full page" (nav -> /admin/products); pickers/modals z-bumped to z-90 so they render above z-80 float panels
+- Sidebar: admin-only "MDL Catalog" entry (feature 'mdl')
+- Flyer items now carry icon (Flipp cutout_image_url / blob image_url) + brand; cleanFlyerItems preserves them into scraped_data
+- teachFlyerItems: sets icon_image_url when product lacks one; infers category from mdl_category_learned/mdl_item_names when item ships none (kills uncategorized pileups)
+- POST /stores/admin/flyers/:id/rescan — re-scrapes source, diffs, appends + teaches new items; per-flyer radar button in Flyers tab with result messages
+- Published flyers expand to show learned items (icons, prices, categories, source link)
+- /deals/weekly-ads + /for-you: tolerant region matching — state abbrev<->name normalization + case-insensitive city (fixes "OH" vs "Ohio" empty results)
+- DealsWidget: no store match -> first regional ad renders in the ad slot ("near you" badge) instead of hiding behind the collapsed toggle

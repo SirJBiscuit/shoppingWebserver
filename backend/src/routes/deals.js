@@ -190,6 +190,33 @@ router.get('/lists/:listId/deal-matches', async (req, res) => {
 // events teach which stores/categories each user actually looks at.
 // ============================================================================
 
+// US state abbrev <-> name so a user's "OH" pref matches stores saved as
+// "Ohio", "oh", or "OH" — exact-match filtering silently emptied the
+// weekly-ads + for-you pools whenever the two sides disagreed on format.
+const STATE_NAMES = {
+  AL: 'alabama', AK: 'alaska', AZ: 'arizona', AR: 'arkansas', CA: 'california',
+  CO: 'colorado', CT: 'connecticut', DE: 'delaware', FL: 'florida', GA: 'georgia',
+  HI: 'hawaii', ID: 'idaho', IL: 'illinois', IN: 'indiana', IA: 'iowa',
+  KS: 'kansas', KY: 'kentucky', LA: 'louisiana', ME: 'maine', MD: 'maryland',
+  MA: 'massachusetts', MI: 'michigan', MN: 'minnesota', MS: 'mississippi', MO: 'missouri',
+  MT: 'montana', NE: 'nebraska', NV: 'nevada', NH: 'new hampshire', NJ: 'new jersey',
+  NM: 'new mexico', NY: 'new york', NC: 'north carolina', ND: 'north dakota', OH: 'ohio',
+  OK: 'oklahoma', OR: 'oregon', PA: 'pennsylvania', RI: 'rhode island', SC: 'south carolina',
+  SD: 'south dakota', TN: 'tennessee', TX: 'texas', UT: 'utah', VT: 'vermont',
+  VA: 'virginia', WA: 'washington', WV: 'west virginia', WI: 'wisconsin', WY: 'wyoming',
+  DC: 'district of columbia',
+};
+const stateVariants = (input) => {
+  const v = String(input || '').trim().toLowerCase();
+  if (!v) return null;
+  const out = new Set([v]);
+  const up = v.toUpperCase();
+  if (STATE_NAMES[up]) { out.add(up.toLowerCase()); out.add(STATE_NAMES[up]); }
+  const abbr = Object.entries(STATE_NAMES).find(([, n]) => n === v)?.[0];
+  if (abbr) out.add(abbr.toLowerCase());
+  return [...out];
+};
+
 const dealPrefs = async (userId) => {
   try {
     const r = await db.query('SELECT region, state, city, store_ids FROM user_deals_prefs WHERE user_id = $1', [userId]);
@@ -251,6 +278,7 @@ router.get('/weekly-ads', async (req, res) => {
     // the prefs row as the fallback default for callers that send none.
     const state = (req.query.state !== undefined ? req.query.state : prefs.state) || null;
     const city = (req.query.city !== undefined ? req.query.city : prefs.city) || null;
+    const states = state ? stateVariants(state) : null;
     const result = await db.query(
       `SELECT f.*, sl.name AS store_name, sl.city, sl.state, sl.chain,
               (SELECT COUNT(*) FROM store_deals sd
@@ -267,10 +295,10 @@ router.get('/weekly-ads', async (req, res) => {
                    ELSE 'ok' END AS data_quality
        FROM store_flyers f JOIN store_locations sl ON sl.id = f.store_id
        WHERE f.week_start <= CURRENT_DATE AND f.week_end >= CURRENT_DATE
-         AND ($1::text IS NULL OR sl.state = $1)
-         AND ($2::text IS NULL OR sl.city = $2)
+         AND ($1::text[] IS NULL OR lower(sl.state) = ANY($1))
+         AND ($2::text IS NULL OR lower(sl.city) = lower($2))
        ORDER BY sl.state, sl.name`,
-      [state, city]
+      [states, city]
     );
     res.json({ flyers: result.rows, prefs });
   } catch {
@@ -295,14 +323,15 @@ router.get('/for-you', async (req, res) => {
     const effBoosts = learnedOn ? boosts : { cats: {}, stores: {} };
     const state = (req.query.state !== undefined ? req.query.state : prefs.state) || null;
     const city = (req.query.city !== undefined ? req.query.city : prefs.city) || null;
+    const states = state ? stateVariants(state) : null;
     const result = await db.query(
       `SELECT sd.*, sl.name AS store_name, sl.city, sl.state, sl.chain
        FROM store_deals sd JOIN store_locations sl ON sl.id = sd.store_id
        WHERE sd.valid_until > NOW()
-         AND ($1::text IS NULL OR sl.state = $1)
-         AND ($2::text IS NULL OR sl.city = $2)
+         AND ($1::text[] IS NULL OR lower(sl.state) = ANY($1))
+         AND ($2::text IS NULL OR lower(sl.city) = lower($2))
        ORDER BY sd.savings DESC NULLS LAST LIMIT 300`,
-      [state, city]
+      [states, city]
     );
     const deals = result.rows.map((d) => ({
       ...d,

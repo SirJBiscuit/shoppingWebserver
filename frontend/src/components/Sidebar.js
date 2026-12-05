@@ -234,6 +234,15 @@ const Sidebar = ({ onAction }) => {
       adminSpecial: true, // Flag for special orange styling
       onClick: () => window.dispatchEvent(new CustomEvent('beta:openTray')),
     });
+    // MDL product catalog — admin-only shortcut to the full editor page.
+    // Flagged 'mdl' so it disappears if the MDL feature flag is off.
+    settingsItems.push({
+      path: '/admin/products',
+      icon: Database,
+      label: 'MDL Catalog',
+      color: 'text-violet-600',
+      feature: 'mdl',
+    });
   }
 
   const isActive = (path) => location.pathname === path;

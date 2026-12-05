@@ -39,6 +39,9 @@ const StoresFloatPanel = ({ onClose }) => {
   const [expandedCand, setExpandedCand] = useState(null);
   const [excluded, setExcluded] = useState(() => new Set());
   const [approveMsg, setApproveMsg] = useState(null);
+  const [expandedFlyer, setExpandedFlyer] = useState(null); // published flyer id
+  const [rescanning, setRescanning] = useState(null); // flyer id being rescanned
+  const [rescanMsg, setRescanMsg] = useState({}); // {flyerId: message}
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -148,6 +151,20 @@ const StoresFloatPanel = ({ onClose }) => {
     } finally { setScraping(false); }
   };
 
+  // Per-flyer rescan — re-scrapes the source, diffs items, appends +
+  // teaches whatever's new. The response message tells the admin exactly
+  // what happened ("Found 12 new items" / "No new items").
+  const rescanFlyer = async (f) => {
+    setRescanning(f.id);
+    try {
+      const { data } = await api.post(`/stores/admin/flyers/${f.id}/rescan`);
+      setRescanMsg((m) => ({ ...m, [f.id]: data.message }));
+      if (data.added > 0) { loadFlyers(); setExpandedFlyer(f.id); }
+    } catch (e) {
+      setRescanMsg((m) => ({ ...m, [f.id]: e.response?.data?.error || 'Rescan failed' }));
+    } finally { setRescanning(null); }
+  };
+
   const removeFlyer = async () => {
     try {
       await api.delete(`/stores/${flyerDelete.store_id}/flyers/${flyerDelete.id}`);
@@ -244,6 +261,7 @@ const StoresFloatPanel = ({ onClose }) => {
                             return (
                               <label key={i} className={`flex items-center gap-2 px-1.5 py-1 rounded text-[11px] cursor-pointer ${dropped ? 'opacity-40' : 'hover:bg-amber-500/10'}`}>
                                 <input type="checkbox" checked={!dropped} onChange={() => toggleItem(i)} className="accent-emerald-500 shrink-0" />
+                                {it.icon && <img src={it.icon} alt="" className="w-5 h-5 rounded object-cover shrink-0" loading="lazy" />}
                                 <span className={`flex-1 min-w-0 truncate text-gray-700 dark:text-gray-200 ${dropped ? 'line-through' : ''}`}>
                                   {it.name}
                                 </span>
@@ -311,29 +329,69 @@ const StoresFloatPanel = ({ onClose }) => {
             <p className="text-xs text-gray-400 text-center py-4">No flyers yet — add this week's ad above.</p>
           ) : (
             <ul className="space-y-1.5">
-              {flyers.map((f) => (
-                <li key={f.id} className="flex items-center gap-2.5 bg-white dark:bg-gray-800 rounded-lg shadow px-3 py-2">
-                  <div className="w-7 h-7 rounded-lg bg-violet-500/15 flex items-center justify-center shrink-0">
-                    <Newspaper className="w-3.5 h-3.5 text-violet-500" />
+              {flyers.map((f) => {
+                const data = typeof f.scraped_data === 'string' ? (() => { try { return JSON.parse(f.scraped_data); } catch { return null; } })() : f.scraped_data;
+                const items = Array.isArray(data) ? data : (Array.isArray(data?.items) ? data.items : []);
+                const open = expandedFlyer === f.id;
+                return (
+                <li key={f.id} className="bg-white dark:bg-gray-800 rounded-lg shadow px-3 py-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-7 h-7 rounded-lg bg-violet-500/15 flex items-center justify-center shrink-0">
+                      <Newspaper className="w-3.5 h-3.5 text-violet-500" />
+                    </div>
+                    <button type="button" onClick={() => setExpandedFlyer(open ? null : f.id)}
+                      className="flex-1 min-w-0 text-left" title={items.length ? 'View learned items' : 'No items'}>
+                      <span className="text-xs font-semibold text-gray-800 dark:text-gray-100 block truncate">
+                        {f.store_name || `Store #${f.store_id}`}
+                        {f.chain && <span className="ml-1.5 text-[9px] px-1.5 py-0.5 rounded-full bg-violet-500/15 text-violet-500 font-medium">{f.chain}</span>}
+                        {items.length > 0 && <ChevronDown className={`inline w-3 h-3 ml-1 text-gray-400 transition-transform ${open ? 'rotate-180' : ''}`} />}
+                      </span>
+                      <span className="text-[10px] text-gray-400">
+                        {f.week_start?.slice(0, 10)} → {f.week_end?.slice(0, 10)}
+                        {f.item_count > 0 && ` · ${f.item_count} learned`}
+                        {f.flyer_url && ' · link'}
+                        {f.pdf_url && ' · pdf'}
+                      </span>
+                    </button>
+                    <button type="button" onClick={() => rescanFlyer(f)} disabled={rescanning === f.id}
+                      className="p-1.5 rounded text-gray-400 hover:bg-violet-500/10 hover:text-violet-500 disabled:opacity-40"
+                      title="Rescan source — fetch new items + teach MDL">
+                      <Radar className={`w-3.5 h-3.5 ${rescanning === f.id ? 'animate-spin' : ''}`} />
+                    </button>
+                    <button type="button" onClick={() => setFlyerDelete(f)}
+                      className="p-1.5 rounded text-gray-400 hover:bg-red-500/10 hover:text-red-500" title="Delete flyer">
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <span className="text-xs font-semibold text-gray-800 dark:text-gray-100 block truncate">
-                      {f.store_name || `Store #${f.store_id}`}
-                      {f.chain && <span className="ml-1.5 text-[9px] px-1.5 py-0.5 rounded-full bg-violet-500/15 text-violet-500 font-medium">{f.chain}</span>}
-                    </span>
-                    <span className="text-[10px] text-gray-400">
-                      {f.week_start?.slice(0, 10)} → {f.week_end?.slice(0, 10)}
-                      {f.item_count > 0 && ` · ${f.item_count} items`}
-                      {f.flyer_url && ' · link'}
-                      {f.pdf_url && ' · pdf'}
-                    </span>
-                  </div>
-                  <button type="button" onClick={() => setFlyerDelete(f)}
-                    className="p-1.5 rounded text-gray-400 hover:bg-red-500/10 hover:text-red-500" title="Delete flyer">
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  {rescanMsg[f.id] && (
+                    <p className="text-[10px] text-violet-500 mt-1">{rescanMsg[f.id]}</p>
+                  )}
+                  {open && items.length > 0 && (
+                    <div className="mt-2 border-t border-gray-100 dark:border-gray-700 pt-2">
+                      <div className="text-[10px] text-gray-400 mb-1">
+                        {items.length} learned item{items.length === 1 ? '' : 's'} — taught to MDL (products, prices, categories)
+                        {f.flyer_url && <> · <a href={f.flyer_url} target="_blank" rel="noreferrer" className="text-violet-500 hover:underline">source</a></>}
+                      </div>
+                      <div className="max-h-52 overflow-y-auto scrollbar-3d space-y-0.5 pr-1">
+                        {items.map((it, i) => (
+                          <div key={i} className="flex items-center gap-2 px-1.5 py-1 rounded text-[11px]">
+                            {it.icon
+                              ? <img src={it.icon} alt="" className="w-5 h-5 rounded object-cover shrink-0" loading="lazy" />
+                              : <span className="w-5 h-5 rounded bg-gray-100 dark:bg-gray-700 shrink-0" />}
+                            <span className="flex-1 min-w-0 truncate text-gray-700 dark:text-gray-200">
+                              {it.name || it.item_name}
+                              {it.brand && <span className="ml-1 text-[9px] text-indigo-400">{it.brand}</span>}
+                            </span>
+                            {it.price != null && <span className="text-emerald-600 dark:text-emerald-400 font-semibold shrink-0">${it.price}</span>}
+                            {it.category && <span className="text-[9px] px-1 py-0.5 rounded bg-violet-500/10 text-violet-500 shrink-0">{it.category}</span>}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
         </div>
