@@ -116,6 +116,10 @@ const useWidgetOrder = () => {
     });
   }, [persist]);
 
+  // Whether the user has an explicit saved order for a group — the
+  // widget-tuning unlock only auto-orders zones the user never arranged.
+  const hasSavedOrder = useCallback((groupId) => Array.isArray(orderMap[groupId]), [orderMap]);
+
   // Widget locks live in the same pref under _locks: { widgetId: true }.
   // orderedIds skips it automatically — it's an object, not an array.
   const isLocked = useCallback((id) => orderMap._locks?.[id] === true, [orderMap]);
@@ -130,7 +134,7 @@ const useWidgetOrder = () => {
     });
   }, [persist]);
 
-  return { orderedIds, reorder, resetOrder, isLocked, toggleLock };
+  return { orderedIds, reorder, resetOrder, isLocked, toggleLock, hasSavedOrder };
 };
 
 export default useWidgetOrder;

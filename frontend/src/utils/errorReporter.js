@@ -1,4 +1,5 @@
 import api from '../services/api';
+import { getLastAction } from '../services/learning';
 
 // Captures uncaught client errors + unhandled rejections and reports them
 // to the admin error log (/errors/report). The log feeds the BTCS
@@ -10,6 +11,16 @@ let installed = false;
 const seen = new Map(); // message -> last reported ts
 const DEDUPE_MS = 60 * 1000;
 const MAX_STACK = 4000;
+
+// error-watch unlock — fetched once; when on, reports carry the last
+// tracked user action (the learned pre-error correlation).
+let errorWatchOn = null;
+const loadUnlocks = () => {
+  if (errorWatchOn !== null) return;
+  api.get('/learning/unlocks')
+    .then((r) => { errorWatchOn = r.data?.enabled?.['error-watch'] === true; })
+    .catch(() => { errorWatchOn = false; });
+};
 
 const report = (message, stack) => {
   try {
@@ -27,7 +38,11 @@ const report = (message, stack) => {
       message: key,
       stack: String(stack || '').slice(0, MAX_STACK),
       path: window.location.pathname,
-      meta: { ua: navigator.userAgent, ts: new Date().toISOString() },
+      meta: {
+        ua: navigator.userAgent,
+        ts: new Date().toISOString(),
+        ...(errorWatchOn ? { lastAction: getLastAction() } : {}),
+      },
     }).catch(() => {});
   } catch {
     /* never let the reporter crash the app */
@@ -37,6 +52,7 @@ const report = (message, stack) => {
 export const installErrorReporter = () => {
   if (installed) return;
   installed = true;
+  loadUnlocks();
 
   window.addEventListener('error', (e) => {
     report(e.message || 'window.onerror', e.error?.stack || `${e.filename}:${e.lineno}`);

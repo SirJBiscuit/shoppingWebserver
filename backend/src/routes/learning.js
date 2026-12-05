@@ -609,6 +609,64 @@ router.get('/admin/progress', isAdmin, async (req, res) => {
   }
 });
 
+// ==================== unlocks — the enabled flags the app acts on =========
+
+// GET /unlocks — which capability purposes are switched on (any signed-in
+// user; admin sets them via PUT /admin/unlocks/:id). The app reads this to
+// change real behavior — deal ranking, widget order, query chips, etc.
+router.get('/unlocks', async (req, res) => {
+  try {
+    const s = await db.query('SELECT unlocks FROM learning_settings WHERE id = TRUE');
+    const u = s.rows[0]?.unlocks || {};
+    res.json({ enabled: Object.fromEntries(Object.entries(u).filter(([, v]) => v?.enabled === true).map(([k]) => [k, true])) });
+  } catch {
+    res.json({ enabled: {} });
+  }
+});
+
+// GET /my-usage — the signed-in user's own aggregates; the concrete data
+// each enabled unlock consumes (widget order, frequent queries, top pages,
+// learned active window, session gap). Per-user only — no cross-user data.
+router.get('/my-usage', async (req, res) => {
+  const userId = req.user.userId || req.user.id;
+  try {
+    const [w, q, p, s, last, profile] = await Promise.all([
+      db.query(
+        `SELECT data->>'widgetId' AS id, COUNT(*)::int AS n FROM user_learning_events
+         WHERE user_id = $1 AND kind = 'widget.use' AND created_at >= NOW() - INTERVAL '30 days'
+         GROUP BY 1`, [userId]
+      ),
+      db.query(
+        `SELECT data->>'q' AS q, COUNT(*)::int AS n FROM user_learning_events
+         WHERE user_id = $1 AND kind = 'search.query' AND created_at >= NOW() - INTERVAL '30 days'
+         GROUP BY 1 ORDER BY n DESC LIMIT 15`, [userId]
+      ),
+      db.query(
+        `SELECT data->>'path' AS path, COUNT(*)::int AS n FROM user_learning_events
+         WHERE user_id = $1 AND kind = 'app.page' AND created_at >= NOW() - INTERVAL '30 days'
+         GROUP BY 1`, [userId]
+      ),
+      db.query(
+        `SELECT COUNT(*)::int AS n FROM user_learning_events
+         WHERE user_id = $1 AND kind = 'session.start' AND created_at >= NOW() - INTERVAL '30 days'`, [userId]
+      ),
+      db.query('SELECT MAX(created_at) AS t FROM user_learning_events WHERE user_id = $1', [userId]),
+      insightsForUser(userId, 14),
+    ]);
+    res.json({
+      widgets: Object.fromEntries(w.rows.map((r) => [r.id, r.n])),
+      queries: q.rows.filter((r) => r.q),
+      pages: Object.fromEntries(p.rows.map((r) => [r.path, r.n])),
+      sessions30d: s.rows[0]?.n || 0,
+      lastSeen: last.rows[0]?.t || null,
+      activeWindow: profile.activeWindow || null,
+    });
+  } catch (error) {
+    console.error('My-usage failed:', error);
+    res.status(500).json({ error: 'Failed to load usage' });
+  }
+});
+
 // ==================== adminMDL — audience-separated digest ====================
 
 // GET /admin/digest — what admins do vs what beta testers do, side by side,

@@ -1071,3 +1071,15 @@ release note. No Devin/Windsurf attribution in commits, ever.
 - POST /api/zones/v/:id/live toggles graduation; activating clears other live variants on the page
 - LiveLayoutShifts (global, App.js): fetches live shifts per route, translates snapshotted selectors for ALL users; MutationObserver + 3s self-heal re-apply after re-renders/preview stomps; cleans up on route change
 - Variants tab: LIVE badge + Go live/Take down rocket button; layout.go_live learning event
+
+## Digestables do stuff — unlocks wired to real behavior
+- GET /api/learning/unlocks (any user) → enabled flag map; GET /api/learning/my-usage → own aggregates (widget counts, frequent queries, page counts, sessions, lastSeen, activeWindow)
+- useLearningUnlocks hook (session-cached, shared) exposes useUnlocks + useMyUsage
+- weekly-deals: /deals/for-you applies learned store/category boost ONLY when unlock enabled (taught data ignored otherwise)
+- widget-tuning: dashboard zones the user never manually ordered get usage-sorted (hasSavedOrder guard; manual arrangements always win)
+- search-tuning: frequent past queries render as quick chips under the item-search box
+- active-window: WorldTime autofills my wake/sleep from learned window when user never set them (once, non-destructive)
+- session-rhythm: one welcome-back toast when returning after a 12h+ gap
+- feature-map: subtle 'popular' dot on your 3 most-opened pages in the sidebar
+- error-watch: errorReporter attaches the last tracked action to crash reports only when enabled
+- beta-cohort: AdminMDL gets a cohort share-of-activity strip when enabled

@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, BarChart3, BookOpen, ChevronDown, ChevronRight, Download, RefreshCw, Search, Trash2, Users, Target, HelpCircle, Check, X, Brain } from 'lucide-react';
 import { KIND_GUIDE, PURPOSE_GUIDE, ARCHITECTURE_NOTES } from './learningGuide';
 import api from '../../services/api';
+import { useUnlocks } from '../../hooks/useLearningUnlocks';
 import ConfirmModal from '../../limbo/modals/ConfirmModal';
 
 const fmtTime = (v) => (v ? new Date(v).toLocaleString() : '-');
@@ -87,6 +88,7 @@ export default function LearningAnalyticsPanel({ compact = false, view = 'analyt
   const [confirmClear, setConfirmClear] = useState(false);
   const [error, setError] = useState('');
   // AdminMDL — audience-separated digest, goals, expectation Q&A
+  const unlocks = useUnlocks();
   const [digest, setDigest] = useState(null);
   const [goals, setGoals] = useState([]);
   const [expectations, setExpectations] = useState([]);
@@ -689,6 +691,24 @@ export default function LearningAnalyticsPanel({ compact = false, view = 'analyt
             );
           })}
         </div>
+
+        {/* beta-cohort unlock — release-impact comparison strip */}
+        {unlocks['beta-cohort'] && digest?.audiences && (() => {
+          const b = digest.audiences.beta || {};
+          const a = digest.audiences.admin || {};
+          const total = (a.events7d || 0) + (b.events7d || 0);
+          const share = total ? Math.round(((b.events7d || 0) / total) * 100) : 0;
+          return (
+            <div className="rounded-xl border border-cyan-200 dark:border-cyan-800/50 bg-cyan-50/60 dark:bg-cyan-900/10 px-3 py-2 mb-4 flex items-center gap-2">
+              <Users className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
+              <span className="text-[11px] text-cyan-800 dark:text-cyan-200">
+                Beta cohort produces <b>{share}%</b> of tracked weekly activity
+                ({b.events7d || 0} beta vs {a.events7d || 0} admin events this week)
+                {share >= 40 ? ' — release-impact comparisons are statistically meaningful.' : ' — still thin; admin data leads until cohort activity grows.'}
+              </span>
+            </div>
+          );
+        })()}
 
         {/* Computed hints — what the data says */}
         {(digest?.hints || []).length > 0 && (

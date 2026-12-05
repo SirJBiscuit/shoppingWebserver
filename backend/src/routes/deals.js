@@ -283,8 +283,16 @@ router.get('/weekly-ads', async (req, res) => {
 router.get('/for-you', async (req, res) => {
   try {
     const userId = req.user.userId || req.user.id;
-    const [prefs, boosts] = await Promise.all([dealPrefs(userId), dealViewBoosts(userId)]);
+    const [prefs, boosts, unlockRow] = await Promise.all([
+      dealPrefs(userId),
+      dealViewBoosts(userId),
+      db.query('SELECT unlocks FROM learning_settings WHERE id = TRUE'),
+    ]);
     const followed = new Set((prefs.store_ids || []).map(Number));
+    // Learned ranking is an unlocked capability — admin enables it in
+    // AdminMDL once enough deal.view data exists. Disabled = pure savings order.
+    const learnedOn = unlockRow.rows[0]?.unlocks?.['weekly-deals']?.enabled === true;
+    const effBoosts = learnedOn ? boosts : { cats: {}, stores: {} };
     const state = (req.query.state !== undefined ? req.query.state : prefs.state) || null;
     const city = (req.query.city !== undefined ? req.query.city : prefs.city) || null;
     const result = await db.query(
@@ -299,12 +307,12 @@ router.get('/for-you', async (req, res) => {
     const deals = result.rows.map((d) => ({
       ...d,
       score: (followed.has(d.store_id) ? 100 : 0)
-        + (boosts.stores[d.store_id] || 0) * 10
-        + (boosts.cats[d.category] || 0) * 5
+        + (effBoosts.stores[d.store_id] || 0) * 10
+        + (effBoosts.cats[d.category] || 0) * 5
         + parseFloat(d.savings || 0),
-      learned: (boosts.stores[d.store_id] || 0) + (boosts.cats[d.category] || 0) > 0,
+      learned: (effBoosts.stores[d.store_id] || 0) + (effBoosts.cats[d.category] || 0) > 0,
     })).sort((a, b) => b.score - a.score).slice(0, 150);
-    res.json({ deals, prefs, learnedBoost: Object.keys(boosts.cats).length + Object.keys(boosts.stores).length > 0 });
+    res.json({ deals, prefs, learnedBoost: learnedOn && (Object.keys(boosts.cats).length + Object.keys(boosts.stores).length > 0) });
   } catch {
     res.status(500).json({ error: 'Failed to load personalized deals' });
   }

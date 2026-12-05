@@ -86,6 +86,7 @@ import HidableWidget from '../components/HidableWidget';
 import AdminStatsStrip from '../components/admin/AdminStatsStrip';
 import useHiddenWidgets from '../hooks/useHiddenWidgets';
 import useWidgetOrder from '../hooks/useWidgetOrder';
+import { useUnlocks, useMyUsage } from '../hooks/useLearningUnlocks';
 import { WIDGETS, zoneDefaults, widgetLabels, widgetById } from '../widgets/widgetSchema';
 import WidgetSettingsButton from '../components/widgets/WidgetSettingsButton';
 import WidgetDrawer from '../components/widgets/WidgetDrawer';
@@ -170,10 +171,26 @@ const Dashboard = () => {
   const { isEditorActive, toggleEditor, selectWidget, selectedWidget, widgetProperties } = useEditor();
   const { hasFeature } = useFeatureFlags();
   const { isHidden, hide, unhide, unhideAll } = useHiddenWidgets();
-  const { orderedIds: widgetOrder, reorder: reorderWidgets, resetOrder: resetWidgetOrder, isLocked: widgetLocked, toggleLock: toggleWidgetLock } = useWidgetOrder();
+  const { orderedIds: widgetOrder, reorder: reorderWidgets, resetOrder: resetWidgetOrder, isLocked: widgetLocked, toggleLock: toggleWidgetLock, hasSavedOrder } = useWidgetOrder();
   const sidebarOrder = widgetOrder('dashboard-sidebar', DEFAULT_SIDEBAR_WIDGETS, ALL_WIDGET_IDS);
   const mainOrder = widgetOrder('dashboard-main', DEFAULT_MAIN_WIDGETS, ALL_WIDGET_IDS);
   const [widgetDrawerOpen, setWidgetDrawerOpen] = useState(false);
+  const unlocks = useUnlocks();
+  const myUsage = useMyUsage();
+
+  // session-rhythm unlock — one welcome-back toast when the gap since the
+  // last learned event is long (12h+), so returning feels acknowledged.
+  const welcomed = useRef(false);
+  useEffect(() => {
+    if (welcomed.current || !unlocks['session-rhythm'] || !myUsage?.lastSeen) return;
+    welcomed.current = true;
+    const gapH = (Date.now() - new Date(myUsage.lastSeen).getTime()) / 3600000;
+    if (gapH >= 12) {
+      const gap = gapH >= 48 ? `${Math.round(gapH / 24)} days` : `${Math.round(gapH)}h`;
+      notifySuccess(`Welcome back — it's been ${gap}. ${myUsage.sessions30d} sessions this month.`);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unlocks, myUsage]);
   const addItemsChips = widgetOrder('additems-chips', [
     'shortcuts',
     ...(hasFeature('price_learning') ? ['learn-prices'] : []),
@@ -1907,8 +1924,16 @@ const Dashboard = () => {
       default: return true;
     }
   };
-  const mainWidgets = mainOrder.filter(isWidgetAvailable);
-  const sidebarWidgets = sidebarOrder.filter(isWidgetAvailable);
+  // widget-tuning unlock — zones the user never arranged get ordered by
+  // their own widget-use counts instead of schema defaults. Manual
+  // arrangements always win (hasSavedOrder guard).
+  const tuneByUsage = (ids, groupId) => (
+    unlocks['widget-tuning'] && myUsage && !hasSavedOrder(groupId)
+      ? [...ids].sort((a, b) => (myUsage.widgets?.[b] || 0) - (myUsage.widgets?.[a] || 0))
+      : ids
+  );
+  const mainWidgets = tuneByUsage(mainOrder, 'dashboard-main').filter(isWidgetAvailable);
+  const sidebarWidgets = tuneByUsage(sidebarOrder, 'dashboard-sidebar').filter(isWidgetAvailable);
 
   const handleWidgetDragEnd = (result) => {
     const { source, destination, draggableId, type } = result;
@@ -2543,6 +2568,20 @@ const Dashboard = () => {
                     <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
                       Found {getFilteredItems().length} of {items.length} items
                     </p>
+                  )}
+                  {/* search-tuning unlock — your frequent past searches as quick chips */}
+                  {unlocks['search-tuning'] && !itemSearchQuery && (myUsage?.queries?.length > 0) && (
+                    <div className="flex flex-wrap gap-1.5 mt-2">
+                      {myUsage.queries.slice(0, 5).map((q) => (
+                        <button
+                          key={q.q} type="button"
+                          onClick={() => { setItemSearchQuery(q.q); track('search.chip', { q: q.q }); }}
+                          className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-primary-50 dark:bg-primary-900/20 text-primary-600 dark:text-primary-300 border border-primary-200 dark:border-primary-800/50 hover:bg-primary-100 dark:hover:bg-primary-900/40 hover:scale-105 active:scale-95 transition-all"
+                        >
+                          {q.q}
+                        </button>
+                      ))}
+                    </div>
                   )}
                 </div>
         );

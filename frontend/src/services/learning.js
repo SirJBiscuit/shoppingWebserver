@@ -40,13 +40,20 @@ export const flush = async () => {
   }
 };
 
+let lastAction = null;
+
 export const track = (kind, data = {}) => {
   if (!localStorage.getItem('token')) return;
+  lastAction = { kind, data, ts: new Date().toISOString() };
   queue.push({ kind: String(kind).slice(0, 40), data });
   persist();
   if (queue.length >= BATCH_MAX) { flush(); return; }
   if (!flushTimer) flushTimer = setTimeout(flush, FLUSH_MS);
 };
+
+// The most recent tracked action — errorReporter attaches it (when the
+// error-watch unlock is on) so crash reports carry what preceded them.
+export const getLastAction = () => lastAction;
 
 export const trackClick = (target, data = {}) => track('ui.click', { target, ...data });
 export const trackFeature = (feature, data = {}) => track('feature.use', { feature, ...data });

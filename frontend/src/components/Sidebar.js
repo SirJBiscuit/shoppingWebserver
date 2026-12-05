@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useContextMenu, oiRow, oiHeader, oiSep, oiSub } from '../overlay/OverlayInteractions';
 import {
@@ -16,6 +16,7 @@ import { usePreviewMode } from '../contexts/PreviewModeContext';
 import { useEditor } from '../contexts/EditorContext';
 import EditorOverlay from './editor/EditorOverlay';
 import { Portal, setNavDrawerOpen } from '../utils/autoPlacement';
+import { useUnlocks, useMyUsage } from '../hooks/useLearningUnlocks';
 // import ClearCacheButton from './ClearCacheButton'; // Component doesn't exist
 
 const Sidebar = ({ onAction }) => {
@@ -237,6 +238,14 @@ const Sidebar = ({ onAction }) => {
 
   const isActive = (path) => location.pathname === path;
 
+  // feature-map unlock — subtle dot on your three most-opened pages.
+  const unlocks = useUnlocks();
+  const myUsage = useMyUsage();
+  const topPages = useMemo(() => {
+    if (!unlocks['feature-map'] || !myUsage?.pages) return new Set();
+    return new Set(Object.entries(myUsage.pages).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([p]) => p));
+  }, [unlocks, myUsage]);
+
   const handleNavClick = (path) => {
     if (location.pathname === path) {
       // Already on this page - let the page decide (e.g. Dashboard refreshes)
@@ -417,6 +426,9 @@ const Sidebar = ({ onAction }) => {
                 >
                   <item.icon className={`w-5 h-5 ${isActive(item.path) ? item.color : ''}`} />
                   {!(collapsed && isDesktop) && <span className="font-medium text-sm">{item.label}</span>}
+                  {topPages.has(item.path) && !isActive(item.path) && (
+                    <span title="One of your most-used pages" className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-primary-400/80" />
+                  )}
                   {/* Expiring Soon Badge for Home Inventory */}
                   {item.path === '/pantry-new-v2' && expiringCount > 0 && (
                     collapsed && isDesktop ? (

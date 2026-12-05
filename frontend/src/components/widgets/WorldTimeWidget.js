@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Globe2, Moon, Sun, Sunrise, Sunset, AlarmClock, AlarmClockOff, Users, Pencil, X, ChevronUp, ChevronDown, Plus } from 'lucide-react';
 import useWidgetSettings from '../../widgets/useWidgetSettings';
 import { widgetById } from '../../widgets/widgetSchema';
@@ -6,6 +6,7 @@ import WidgetSettingsButton from './WidgetSettingsButton';
 import QuickTimePicker from '../ui/QuickTimePicker';
 import QuickDatePicker from '../ui/QuickDatePicker';
 import { fetchSummary, activeWindowFromHours, trackWidget } from '../../services/learning';
+import { useUnlocks } from '../../hooks/useLearningUnlocks';
 
 // Reuse the friend timezone list from the schema for the profile editor.
 const TZ_OPTIONS = widgetById('world-time')?.settings.find((s) => s.key === 'friendZone')?.options || [];
@@ -160,6 +161,23 @@ const WorldTimeWidget = () => {
       .catch(() => {});
     return () => { alive = false; };
   }, []);
+
+  // active-window unlock — if the user never set their wake/sleep times,
+  // fill them from the learned daily-activity window (once, non-destructive:
+  // an explicit saved value always wins).
+  const unlocks = useUnlocks();
+  const autofilled = useRef(false);
+  useEffect(() => {
+    if (autofilled.current || !unlocks['active-window'] || !learnedActive) return;
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem('widget_settings_world-time') || '{}'); } catch { /* private mode */ }
+    if (saved.myWakeHour !== undefined || saved.mySleepHour !== undefined) return;
+    autofilled.current = true;
+    setSetting('myWakeHour', Math.round(learnedActive.from / 60));
+    setSetting('mySleepHour', Math.round((learnedActive.to % 1440) / 60));
+    trackWidget('world-time', 'active_window.autofill', { from: learnedActive.from, to: learnedActive.to });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unlocks, learnedActive]);
 
   useEffect(() => {
     if (!friendsOpen) return undefined;
