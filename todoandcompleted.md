@@ -1064,3 +1064,10 @@ release note. No Devin/Windsurf attribution in commits, ever.
 - Answer themes: repeated non-stopword terms (>=4 chars, 2+ answers) → 'Expectation theme: word' hint — organic feature requests
 - Pending backlog hint: N unanswered expectations → warn hint nudging the admin to answer
 - expectationStats {answered, pending} in digest response; expectations feed header shows 'N mined · M pending'
+
+## Variant → real layout (graduation)
+- Migration 146: admin_layout_variants.live flag + one-live-per-page partial unique index
+- GET /api/zones/live (any signed-in user, registered before the admin gate) returns live variant snapshots for a page
+- POST /api/zones/v/:id/live toggles graduation; activating clears other live variants on the page
+- LiveLayoutShifts (global, App.js): fetches live shifts per route, translates snapshotted selectors for ALL users; MutationObserver + 3s self-heal re-apply after re-renders/preview stomps; cleans up on route change
+- Variants tab: LIVE badge + Go live/Take down rocket button; layout.go_live learning event

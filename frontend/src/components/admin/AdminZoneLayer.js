@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { X, Box, Trash2, Eye, EyeOff, Star, Save, RefreshCw, Layers, Sparkles } from 'lucide-react';
+import { X, Box, Trash2, Eye, EyeOff, Star, Save, RefreshCw, Layers, Sparkles, Rocket } from 'lucide-react';
 import api from '../../services/api';
 import { Portal } from '../../utils/autoPlacement';
 import { track } from '../../services/learning';
@@ -253,6 +253,14 @@ const AdminZoneLayer = () => {
     setVariants((vs) => vs.filter((vv) => vv.id !== v.id));
     await api.delete(`/zones/v/${v.id}`).catch(() => {});
   };
+  // Graduate/take down — the live variant's shifts apply to every user
+  // on this page via LiveLayoutShifts (one live variant per page).
+  const toggleLive = async (v) => {
+    const next = !v.live;
+    await api.post(`/zones/v/${v.id}/live`, { live: next }).catch(() => {});
+    setVariants((vs) => vs.map((vv) => ({ ...vv, live: next ? vv.id === v.id : false })));
+    track('layout.go_live', { page, variant: v.name, live: next });
+  };
 
   if (!active || !isAdmin) return null;
   const sel = zones.find((z) => z.id === selected);
@@ -410,6 +418,7 @@ const AdminZoneLayer = () => {
               <div key={v.id} className={`rounded-lg border p-2 space-y-1.5 ${previewing === v.id ? 'border-violet-400 bg-violet-500/10' : 'border-slate-700 bg-slate-800/50'}`}>
                 <div className="flex items-center gap-1.5">
                   <span className="flex-1 min-w-0 text-[11px] font-semibold text-slate-200 truncate">{v.name}</span>
+                  {v.live && <span className="text-[8px] font-bold px-1 py-px rounded bg-emerald-500/20 text-emerald-300 shrink-0">LIVE</span>}
                   <button type="button" onClick={() => favVariant(v)} title="Favorite"
                     className={`p-1 ${v.favorite ? 'text-amber-400' : 'text-slate-500 hover:text-amber-300'}`}>
                     <Star className="w-3.5 h-3.5" fill={v.favorite ? 'currentColor' : 'none'} />
@@ -417,11 +426,19 @@ const AdminZoneLayer = () => {
                   <button type="button" onClick={() => delVariant(v)} className="p-1 text-slate-500 hover:text-red-400"><Trash2 className="w-3 h-3" /></button>
                 </div>
                 <div className="text-[9px] text-slate-500">{(v.snapshot || []).length} shifts · {v.preview_count} previews · {v.preview_seconds}s viewed</div>
-                <button type="button" onClick={() => previewVariant(v)}
-                  className={`w-full px-2 py-1 rounded-md text-[10px] font-bold flex items-center justify-center gap-1.5 ${
-                    previewing === v.id ? 'bg-violet-500 text-white' : 'bg-slate-700 hover:bg-slate-600 text-slate-200'}`}>
-                  {previewing === v.id ? <><EyeOff className="w-3 h-3" /> Stop preview</> : <><Eye className="w-3 h-3" /> Preview live</>}
-                </button>
+                <div className="flex gap-1.5">
+                  <button type="button" onClick={() => previewVariant(v)}
+                    className={`flex-1 px-2 py-1 rounded-md text-[10px] font-bold flex items-center justify-center gap-1.5 ${
+                      previewing === v.id ? 'bg-violet-500 text-white' : 'bg-slate-700 hover:bg-slate-600 text-slate-200'}`}>
+                    {previewing === v.id ? <><EyeOff className="w-3 h-3" /> Stop</> : <><Eye className="w-3 h-3" /> Preview</>}
+                  </button>
+                  <button type="button" onClick={() => toggleLive(v)}
+                    title={v.live ? 'Take down — stop applying this layout to users' : 'Go live — apply this layout to all users on this page'}
+                    className={`flex-1 px-2 py-1 rounded-md text-[10px] font-bold flex items-center justify-center gap-1.5 ${
+                      v.live ? 'bg-emerald-600 text-white hover:bg-emerald-500' : 'bg-slate-700 hover:bg-emerald-700/60 text-slate-200'}`}>
+                    <Rocket className="w-3 h-3" /> {v.live ? 'Take down' : 'Go live'}
+                  </button>
+                </div>
               </div>
             ))}
             {!variants.length && <div className="text-[10px] text-slate-500 text-center py-2">No variants yet — drag a LIVE zone then save.</div>}

@@ -19,6 +19,7 @@ import BetaPinLayer from './components/beta/BetaPinLayer';
 import AdminExpectationLayer from './components/admin/AdminExpectationLayer';
 import DisabledElementGuard from './components/admin/DisabledElementGuard';
 import AdminZoneLayer from './components/admin/AdminZoneLayer';
+import LiveLayoutShifts from './components/admin/LiveLayoutShifts';
 import TooltipLayer from './components/TooltipLayer';
 import ImpersonationBanner from './components/admin/ImpersonationBanner';
 import LegacyAdminGate from './components/admin/LegacyAdminGate';
@@ -191,6 +192,7 @@ const AppWithEditor = () => {
         <AdminExpectationLayer />
         <DisabledElementGuard />
         <AdminZoneLayer />
+        <LiveLayoutShifts />
         <TooltipLayer />
         <ImpersonationBanner />
         <SoundBindings />

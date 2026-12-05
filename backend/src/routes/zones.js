@@ -3,6 +3,24 @@ const db = require('../database/db');
 const { authenticateToken, isAdmin } = require('../middleware/auth');
 
 const router = express.Router();
+
+// GET /live — any signed-in user: the graduated ("live") variant snapshots
+// for a page. Registered BEFORE the admin gate on purpose — LiveLayoutShifts
+// applies these transforms for regular users. Returns [] when the table or
+// a live row is missing so pre-migration deploys degrade quietly.
+router.get('/live', authenticateToken, async (req, res) => {
+  try {
+    const r = await db.query(
+      `SELECT id, name, snapshot FROM admin_layout_variants
+       WHERE page_path = $1 AND live`,
+      [String(req.query.page_path || '/').slice(0, 200)]
+    );
+    res.json({ variants: r.rows });
+  } catch {
+    res.json({ variants: [] });
+  }
+});
+
 router.use(authenticateToken, isAdmin); // admin-only overlay — users never see zones
 
 const COLORS = ['cyan', 'violet', 'amber', 'emerald', 'rose', 'blue', 'orange', 'fuchsia'];
@@ -171,6 +189,23 @@ router.patch('/v/:id', async (req, res) => {
   } catch (error) {
     console.error('Variant update failed:', error);
     res.status(500).json({ error: 'Failed to update variant' });
+  }
+});
+
+// POST /v/:id/live {live} — graduate a variant to the real layout (or take
+// it down). Activating clears the flag on the page's other variants first,
+// matching the one-live-per-page partial unique index.
+router.post('/v/:id/live', async (req, res) => {
+  try {
+    const cur = (await db.query('SELECT * FROM admin_layout_variants WHERE id = $1', [req.params.id])).rows[0];
+    if (!cur) return res.status(404).json({ error: 'Variant not found' });
+    const live = req.body?.live === true;
+    if (live) await db.query('UPDATE admin_layout_variants SET live = false WHERE page_path = $1', [cur.page_path]);
+    await db.query('UPDATE admin_layout_variants SET live = $2 WHERE id = $1', [cur.id, live]);
+    res.json({ id: cur.id, live });
+  } catch (error) {
+    console.error('Variant live toggle failed:', error);
+    res.status(500).json({ error: 'Failed to set live variant' });
   }
 });
 
